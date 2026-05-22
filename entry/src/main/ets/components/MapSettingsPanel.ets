@@ -531,20 +531,6 @@ export struct MapSettingsPanel {
   GraphSettings() {
     Column({ space: 12 }) {
       Column({ space: 4 }) {
-        Text(`方格尺寸: ${this.store.mapData.cols}×${this.store.mapData.rows}`)
-          .fontSize(11)
-          .fontColor(this.store.getColor('navix_text_secondary'))
-          .width('100%')
-          .padding({ left: 8, right: 8 })
-
-        Text(`顶点数: ${this.store.mapData.cols + 1}×${this.store.mapData.rows + 1}`)
-          .fontSize(10)
-          .fontColor(this.store.getColor('navix_text_secondary'))
-          .width('100%')
-          .padding({ left: 8, right: 8 })
-      }
-
-      Column({ space: 4 }) {
         Text('节点大小')
           .fontSize(11)
           .fontColor(this.store.getColor('navix_text_secondary'))

@@ -64,8 +64,9 @@ export class NavixStore {
 
   @Trace mapData: MapData = this.createEmptyMap(20, 20)
   @Trace mapVersion: number = 0
-  @Trace graphNodeMask: boolean[] = []
-  @Trace graphNodeIds: number[] = []
+  @Trace graphNodes: GridPos[] = []
+  @Trace graphVisualRows: number = 20
+  @Trace graphVisualCols: number = 20
   @Trace canvasZoomPercent: number = 100
   @Trace theme: 'light' | 'dark' = 'light'
   @Trace viewMode: 'edit' | 'present' = 'edit'
@@ -623,11 +624,17 @@ export class NavixStore {
       if (!this.params.showGridLines) {
         this.updateParams({ showGridLines: true })
       }
-      this.ensureGraphData(this.mapData.rows, this.mapData.cols)
+      if (!Number.isFinite(this.graphVisualRows) || this.graphVisualRows <= 0) {
+        this.graphVisualRows = Math.max(20, this.mapData.rows)
+      }
+      if (!Number.isFinite(this.graphVisualCols) || this.graphVisualCols <= 0) {
+        this.graphVisualCols = Math.max(20, this.mapData.cols)
+      }
       if (this.visualizationMode !== VisualizationMode.NONE) {
         this.clearVisualization()
       }
       this.compareResults = []
+      this.statusText = '关系图就绪'
     } else {
       if (this.currentTool === ToolType.GRAPH_NODE || this.currentTool === ToolType.GRAPH_ERASER) {
         this.currentTool = null
@@ -696,72 +703,109 @@ export class NavixStore {
     }
   }
 
-  private ensureGraphData(rows: number, cols: number): void {
-    const safeRows = rows > 0 ? rows : 1
-    const safeCols = cols > 0 ? cols : 1
-    const expected = (safeRows + 1) * (safeCols + 1)
-    if (this.graphNodeMask.length !== expected) {
-      const nextMask: boolean[] = []
-      for (let i = 0; i < expected; i++) {
-        nextMask.push(false)
-      }
-      this.graphNodeMask = nextMask
-      this.graphNodeIds = []
-    } else if (this.graphNodeIds.length > 0) {
-      const limit = expected
-      const prevIds = this.graphNodeIds
-      const nextIds: number[] = []
-      for (let i = 0; i < prevIds.length; i++) {
-        const id = prevIds[i]
-        if (id >= 0 && id < limit && this.graphNodeMask[id]) {
-          nextIds.push(id)
-        }
-      }
-      if (nextIds.length !== prevIds.length) {
-        this.graphNodeIds = nextIds
-      }
+  private ensureGraphVisualBounds(row: number, col: number): void {
+    if (row < 0 || col < 0) {
+      return
     }
-  }
-
-  private getGraphVertexId(row: number, col: number): number {
-    const cols = this.mapData.cols
-    return row * (cols + 1) + col
+    const pad = 4
+    const nextRows = row + pad > this.graphVisualRows ? row + pad : this.graphVisualRows
+    const nextCols = col + pad > this.graphVisualCols ? col + pad : this.graphVisualCols
+    if (nextRows !== this.graphVisualRows) {
+      this.graphVisualRows = nextRows
+    }
+    if (nextCols !== this.graphVisualCols) {
+      this.graphVisualCols = nextCols
+    }
   }
 
   hasGraphNode(row: number, col: number): boolean {
     if (this.currentMapType !== MapType.GRAPH) {
       return false
     }
-    if (row < 0 || row > this.mapData.rows || col < 0 || col > this.mapData.cols) {
+    if (row < 0 || col < 0) {
       return false
     }
-    const id = this.getGraphVertexId(row, col)
-    return id >= 0 && id < this.graphNodeMask.length && this.graphNodeMask[id]
+    let low = 0
+    let high = this.graphNodes.length - 1
+    while (low <= high) {
+      const mid = low + Math.floor((high - low) / 2)
+      const p = this.graphNodes[mid]
+      if (p.row === row) {
+        if (p.col === col) {
+          return true
+        }
+        if (p.col < col) {
+          low = mid + 1
+        } else {
+          high = mid - 1
+        }
+      } else if (p.row < row) {
+        low = mid + 1
+      } else {
+        high = mid - 1
+      }
+    }
+    return false
   }
 
   setGraphNode(row: number, col: number, value: boolean): void {
     if (this.currentMapType !== MapType.GRAPH) {
       return
     }
-    if (row < 0 || row > this.mapData.rows || col < 0 || col > this.mapData.cols) {
+    if (row < 0 || col < 0) {
       return
     }
-    this.ensureGraphData(this.mapData.rows, this.mapData.cols)
-    const id = this.getGraphVertexId(row, col)
-    if (id < 0 || id >= this.graphNodeMask.length) {
-      return
+
+    let low = 0
+    let high = this.graphNodes.length - 1
+    let foundIndex = -1
+    while (low <= high) {
+      const mid = low + Math.floor((high - low) / 2)
+      const p = this.graphNodes[mid]
+      if (p.row === row) {
+        if (p.col === col) {
+          foundIndex = mid
+          break
+        }
+        if (p.col < col) {
+          low = mid + 1
+        } else {
+          high = mid - 1
+        }
+      } else if (p.row < row) {
+        low = mid + 1
+      } else {
+        high = mid - 1
+      }
     }
-    const prev = this.graphNodeMask[id]
-    if (prev === value) {
-      return
-    }
-    const nextMask = this.graphNodeMask.slice()
-    nextMask[id] = value
-    this.graphNodeMask = nextMask
+
     if (value) {
-      this.graphNodeIds = [...this.graphNodeIds, id]
+      if (foundIndex >= 0) {
+        return
+      }
+      this.ensureGraphVisualBounds(row, col)
+      const insertAt = low
+      const next: GridPos[] = []
+      for (let i = 0; i < insertAt; i++) {
+        next.push(this.graphNodes[i])
+      }
+      const node: GridPos = { row: row, col: col }
+      next.push(node)
+      for (let i = insertAt; i < this.graphNodes.length; i++) {
+        next.push(this.graphNodes[i])
+      }
+      this.graphNodes = next
     } else {
-      this.graphNodeIds = this.graphNodeIds.filter((v: number) => v !== id)
+      if (foundIndex < 0) {
+        return
+      }
+      const next: GridPos[] = []
+      for (let i = 0; i < this.graphNodes.length; i++) {
+        if (i !== foundIndex) {
+          next.push(this.graphNodes[i])
+        }
+      }
+      this.graphNodes = next
     }
     this.markMapChanged()
   }
@@ -770,14 +814,7 @@ export class NavixStore {
     if (this.currentMapType !== MapType.GRAPH) {
       return
     }
-    this.ensureGraphData(this.mapData.rows, this.mapData.cols)
-    const expected = this.graphNodeMask.length
-    const nextMask: boolean[] = []
-    for (let i = 0; i < expected; i++) {
-      nextMask.push(false)
-    }
-    this.graphNodeMask = nextMask
-    this.graphNodeIds = []
+    this.graphNodes = []
     this.markMapChanged()
   }
 
@@ -1423,9 +1460,6 @@ export class NavixStore {
     const safeRows = rows > 0 ? rows : 20
     const safeCols = cols > 0 ? cols : 20
     this.mapData = this.createEmptyMap(safeRows, safeCols)
-    if (this.currentMapType === MapType.GRAPH) {
-      this.ensureGraphData(safeRows, safeCols)
-    }
     this.markMapChanged()
     this.updateParams({ gridRows: safeRows, gridCols: safeCols })
     this.statusText = `地图大小: ${safeCols}×${safeRows}`
@@ -1568,7 +1602,9 @@ export class NavixStore {
     const safeCols = cols > 0 ? cols : 20
     this.mapData = this.createEmptyMap(safeRows, safeCols)
     this.updateParams({ gridRows: safeRows, gridCols: safeCols })
-    this.ensureGraphData(safeRows, safeCols)
+    this.graphVisualRows = safeRows
+    this.graphVisualCols = safeCols
+    this.graphNodes = []
     this.markMapChanged()
     this.statusText = '关系图已生成'
   }

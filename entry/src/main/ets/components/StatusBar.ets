@@ -1,5 +1,6 @@
 import { NavixStore, navixStore } from '../store/NavixStore'
 import { ConfigurationConstant } from '@kit.AbilityKit'
+import { MapType } from '../models/MapTypes'
 
 @ComponentV2
 export struct StatusBar {
@@ -67,18 +68,27 @@ export struct StatusBar {
         Text(`地图类型: ${this.store.getMapTypeName(this.store.currentMapType)}`)
           .fontSize(12)
           .fontColor(this.store.getColor('navix_text_secondary'))
-        Text(' | ')
-          .fontSize(12)
-          .fontColor(this.store.getColor('navix_text_secondary'))
-        Text(`地图大小: ${this.store.mapData.cols}×${this.store.mapData.rows}`)
-          .fontSize(12)
-          .fontColor(this.store.getColor('navix_text_secondary'))
-        Text(' | ')
-          .fontSize(12)
-          .fontColor(this.store.getColor('navix_text_secondary'))
-        Text(`障碍数: ${this.store.obstacleCount}`)
-          .fontSize(12)
-          .fontColor(this.store.getColor('navix_text_secondary'))
+        if (this.store.currentMapType === MapType.GRID) {
+          Text(' | ')
+            .fontSize(12)
+            .fontColor(this.store.getColor('navix_text_secondary'))
+          Text(`地图大小: ${this.store.mapData.cols}×${this.store.mapData.rows}`)
+            .fontSize(12)
+            .fontColor(this.store.getColor('navix_text_secondary'))
+          Text(' | ')
+            .fontSize(12)
+            .fontColor(this.store.getColor('navix_text_secondary'))
+          Text(`障碍数: ${this.store.obstacleCount}`)
+            .fontSize(12)
+            .fontColor(this.store.getColor('navix_text_secondary'))
+        } else if (this.store.currentMapType === MapType.GRAPH) {
+          Text(' | ')
+            .fontSize(12)
+            .fontColor(this.store.getColor('navix_text_secondary'))
+          Text(`节点数: ${this.store.graphNodes.length}`)
+            .fontSize(12)
+            .fontColor(this.store.getColor('navix_text_secondary'))
+        }
       }
       .layoutWeight(1)
       .justifyContent(FlexAlign.End)

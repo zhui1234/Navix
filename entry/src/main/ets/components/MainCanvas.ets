@@ -267,14 +267,14 @@ export struct MainCanvas {
 
   private getGraphCanvasWidth(): number {
     const cell = this.getScaledCellSize()
-    const contentW = this.store.mapData.cols * cell + 1
+    const contentW = this.store.graphVisualCols * cell + 1
     const vw = this.canvasWidth > 0 ? Math.max(1, this.canvasWidth - SCROLL_BAR_SIZE) : 1
     return Math.max(contentW, vw)
   }
 
   private getGraphCanvasHeight(): number {
     const cell = this.getScaledCellSize()
-    const contentH = this.store.mapData.rows * cell + 1
+    const contentH = this.store.graphVisualRows * cell + 1
     const vh = this.canvasHeight > 0 ? Math.max(1, this.canvasHeight - SCROLL_BAR_SIZE) : 1
     return Math.max(contentH, vh)
   }
@@ -282,11 +282,11 @@ export struct MainCanvas {
   private buildGraphDrawSignature(): string {
     const cell = this.getScaledCellSize()
     const r = this.store.params.graphNodeRadius
-    const nodes = this.store.graphNodeIds.length
+    const nodes = this.store.graphNodes.length
     const colors = `${this.store.params.backgroundColor}|${this.store.params.gridLineColor}`
     const vw = this.canvasWidth > 0 ? Math.max(1, this.canvasWidth - SCROLL_BAR_SIZE) : 1
     const vh = this.canvasHeight > 0 ? Math.max(1, this.canvasHeight - SCROLL_BAR_SIZE) : 1
-    return `${this.store.mapVersion}-${this.store.mapData.rows}x${this.store.mapData.cols}-${cell}-${r}-${nodes}-${this.store.params.showGridLines ? 1 : 0}-${this.store.theme}-${colors}-${vw}x${vh}`
+    return `${this.store.mapVersion}-${this.store.graphVisualRows}x${this.store.graphVisualCols}-${cell}-${r}-${nodes}-${this.store.params.showGridLines ? 1 : 0}-${this.store.theme}-${colors}-${vw}x${vh}`
   }
 
   private getGraphBackgroundColor(): string {
@@ -320,7 +320,6 @@ export struct MainCanvas {
     this.graphDrawSignature = sig
 
     const cell = this.getScaledCellSize()
-    const cols = this.store.mapData.cols
     const ctx = this.graphContext
     ctx.clearRect(0, 0, ctx.width, ctx.height)
 
@@ -346,15 +345,13 @@ export struct MainCanvas {
       ctx.stroke()
     }
 
-    if (this.store.graphNodeIds.length > 0) {
+    if (this.store.graphNodes.length > 0) {
       const radius = this.getGraphNodeRadius()
       ctx.fillStyle = this.store.getColor('navix_accent_highlight')
-      for (let i = 0; i < this.store.graphNodeIds.length; i++) {
-        const id = this.store.graphNodeIds[i]
-        const vr = Math.floor(id / (cols + 1))
-        const vc = id - vr * (cols + 1)
-        const x = vc * cell
-        const y = vr * cell
+      for (let i = 0; i < this.store.graphNodes.length; i++) {
+        const p = this.store.graphNodes[i]
+        const x = p.col * cell
+        const y = p.row * cell
         ctx.beginPath()
         ctx.arc(x, y, radius, 0, Math.PI * 2)
         ctx.fill()
@@ -663,7 +660,7 @@ export struct MainCanvas {
     const py = y + offsetY
     const col = Math.round(px / size)
     const row = Math.round(py / size)
-    if (row < 0 || row > this.store.mapData.rows || col < 0 || col > this.store.mapData.cols) {
+    if (row < 0 || col < 0) {
       return
     }
     const dx = px - col * size
@@ -719,8 +716,10 @@ export struct MainCanvas {
 
   getMinimapViewRect(): MinimapViewRect {
     const size = this.getScaledCellSize()
-    const contentW = this.store.mapData.cols * size + SCROLL_BAR_SIZE
-    const contentH = this.store.mapData.rows * size + SCROLL_BAR_SIZE
+    const cols = this.store.currentMapType === MapType.GRAPH ? this.store.graphVisualCols : this.store.mapData.cols
+    const rows = this.store.currentMapType === MapType.GRAPH ? this.store.graphVisualRows : this.store.mapData.rows
+    const contentW = cols * size + SCROLL_BAR_SIZE
+    const contentH = rows * size + SCROLL_BAR_SIZE
     const vw = this.canvasWidth > 0 ? Math.max(1, this.canvasWidth - SCROLL_BAR_SIZE) : 1
     const vh = this.canvasHeight > 0 ? Math.max(1, this.canvasHeight - SCROLL_BAR_SIZE) : 1
 
@@ -733,8 +732,8 @@ export struct MainCanvas {
 
   getMinimapCellColorAt(r: number, c: number): string {
     if (this.store.currentMapType === MapType.GRAPH) {
-      const rr = Math.floor(r / MINIMAP_CELLS * (this.store.mapData.rows + 1))
-      const cc = Math.floor(c / MINIMAP_CELLS * (this.store.mapData.cols + 1))
+      const rr = Math.floor(r / MINIMAP_CELLS * (this.store.graphVisualRows + 1))
+      const cc = Math.floor(c / MINIMAP_CELLS * (this.store.graphVisualCols + 1))
       if (this.store.hasGraphNode(rr, cc)) {
         return this.store.getColor('navix_accent_highlight')
       }
@@ -747,8 +746,10 @@ export struct MainCanvas {
 
   jumpToMinimapPoint(x: number, y: number): void {
     const size = this.getScaledCellSize()
-    const contentW = this.store.mapData.cols * size + SCROLL_BAR_SIZE
-    const contentH = this.store.mapData.rows * size + SCROLL_BAR_SIZE
+    const cols = this.store.currentMapType === MapType.GRAPH ? this.store.graphVisualCols : this.store.mapData.cols
+    const rows = this.store.currentMapType === MapType.GRAPH ? this.store.graphVisualRows : this.store.mapData.rows
+    const contentW = cols * size + SCROLL_BAR_SIZE
+    const contentH = rows * size + SCROLL_BAR_SIZE
     const vw = this.canvasWidth > 0 ? Math.max(1, this.canvasWidth - SCROLL_BAR_SIZE) : 1
     const vh = this.canvasHeight > 0 ? Math.max(1, this.canvasHeight - SCROLL_BAR_SIZE) : 1
     const maxX = Math.max(0, contentW - vw)
