@@ -1,5 +1,5 @@
 import { NavixStore, navixStore, AlgorithmCompareResult } from '../store/NavixStore'
-import { NodeType, ToolType, MapType, AlgorithmSpec, VisualizationMode } from '../models/MapTypes'
+import { NodeType, ToolType, MapType, AlgorithmSpec, VisualizationMode, GridPos } from '../models/MapTypes'
 
 const MINIMAP_SIZE: number = 120
 const MINIMAP_CELLS: number = 40
@@ -39,6 +39,13 @@ export struct MainCanvas {
   private graphDrawSignature: string = ''
   @Local private painting: boolean = false
   @Local private lastPaintKey: string = ''
+  @Local private graphDragging: boolean = false
+  @Local private graphDragCandidate: boolean = false
+  @Local private graphDragNodeId: number = -1
+  @Local private graphDragStartX: number = 0
+  @Local private graphDragStartY: number = 0
+  @Local private graphDragMoved: boolean = false
+  @Local private graphToggleOnUp: boolean = false
   @Local private canvasWidth: number = 0
   @Local private canvasHeight: number = 0
   @Local private scrollX: number = 0
@@ -68,6 +75,7 @@ export struct MainCanvas {
       && this.store.currentMapType === MapType.GRAPH
       && this.store.currentTool !== null
       && this.store.currentTool !== ToolType.SELECT
+      && this.store.currentTool !== ToolType.GRAPH_EDIT
       && this.algorithm === null
   }
 
@@ -283,10 +291,12 @@ export struct MainCanvas {
     const cell = this.getScaledCellSize()
     const r = this.store.params.graphNodeRadius
     const nodes = this.store.graphNodes.length
+    const selectedId = this.store.graphSelectedNodeId
+    const showLabel = this.store.graphSelectedShowLabel ? 1 : 0
     const colors = `${this.store.params.backgroundColor}|${this.store.params.gridLineColor}`
     const vw = this.canvasWidth > 0 ? Math.max(1, this.canvasWidth - SCROLL_BAR_SIZE) : 1
     const vh = this.canvasHeight > 0 ? Math.max(1, this.canvasHeight - SCROLL_BAR_SIZE) : 1
-    return `${this.store.mapVersion}-${this.store.graphVisualRows}x${this.store.graphVisualCols}-${cell}-${r}-${nodes}-${this.store.params.showGridLines ? 1 : 0}-${this.store.theme}-${colors}-${vw}x${vh}`
+    return `${this.store.mapVersion}-${this.store.graphVisualRows}x${this.store.graphVisualCols}-${cell}-${r}-${nodes}-${selectedId}-${showLabel}-${this.store.params.showGridLines ? 1 : 0}-${this.store.theme}-${colors}-${vw}x${vh}`
   }
 
   private getGraphBackgroundColor(): string {
@@ -300,8 +310,8 @@ export struct MainCanvas {
     return this.store.params.gridLineColor || this.store.getColor('navix_grid_line')
   }
 
-  private getGraphNodeRadius(): number {
-    const r = this.store.params.graphNodeRadius
+  private getGraphNodeRadius(nodeSize: number): number {
+    const r = Number.isFinite(nodeSize) && nodeSize > 0 ? nodeSize : this.store.params.graphNodeRadius
     const scaled = Math.round(r * this.store.canvasZoomPercent / 100)
     return Math.max(2, scaled)
   }
@@ -346,15 +356,38 @@ export struct MainCanvas {
     }
 
     if (this.store.graphNodes.length > 0) {
-      const radius = this.getGraphNodeRadius()
-      ctx.fillStyle = this.store.getColor('navix_accent_highlight')
       for (let i = 0; i < this.store.graphNodes.length; i++) {
         const p = this.store.graphNodes[i]
-        const x = p.col * cell
-        const y = p.row * cell
+        const x = p.position.col * cell
+        const y = p.position.row * cell
+        const selected = p.id === this.store.graphSelectedNodeId
+        const radius = this.getGraphNodeRadius(p.size)
+        const drawR = selected ? radius + 2 : radius
+        const nodeColor = p.color && p.color.length > 0 ? p.color : this.store.getColor('navix_accent_highlight')
+        ctx.fillStyle = nodeColor
         ctx.beginPath()
-        ctx.arc(x, y, radius, 0, Math.PI * 2)
+        ctx.arc(x, y, drawR, 0, Math.PI * 2)
         ctx.fill()
+        if (selected) {
+          ctx.lineWidth = 2
+          ctx.strokeStyle = this.store.getColor('navix_text_primary')
+          ctx.stroke()
+
+          const fontSize = Math.max(10, Math.round(drawR * 1.6))
+          ctx.font = `${fontSize}px sans-serif`
+          ctx.fillStyle = this.store.getColor('navix_text_primary')
+          const label = `${p.id}`
+          const lx = x + drawR + 6
+          const ly = y - drawR - 6
+          const ty = ly < fontSize ? y + drawR + fontSize : ly
+          ctx.fillText(label, lx, ty)
+
+          if (this.store.graphSelectedShowLabel) {
+            const nodeLabel = p.label && p.label.length > 0 ? p.label : '无标签'
+            ctx.font = `${Math.max(10, Math.round(fontSize * 0.9))}px sans-serif`
+            ctx.fillText(nodeLabel, lx, ty + Math.max(12, Math.round(fontSize * 0.95)))
+          }
+        }
       }
     }
   }
@@ -387,6 +420,48 @@ export struct MainCanvas {
       .width(this.getGraphCanvasWidth())
       .height(this.getGraphCanvasHeight())
       .alignContent(Alignment.TopStart)
+    }
+  }
+
+  @Builder
+  GraphEditMenuAnchor() {
+    if (this.store.currentMapType === MapType.GRAPH && this.store.currentTool === ToolType.GRAPH_EDIT) {
+      if (this.store.getSelectedGraphNode() !== null) {
+        Column()
+          .width(1)
+          .height(1)
+          .position({
+            x: this.store.getSelectedGraphNode()!.position.col * this.getScaledCellSize(),
+            y: this.store.getSelectedGraphNode()!.position.row * this.getScaledCellSize()
+          })
+          .bindMenu(this.store.graphEditMenuOpen, [
+            {
+              value: '编辑标签',
+              action: () => {
+                this.store.closeGraphEditMenu()
+                this.store.openGraphEditDialog()
+              }
+            },
+            {
+              value: '编辑颜色',
+              action: () => {
+                this.store.closeGraphEditMenu()
+                this.store.openGraphEditDialog()
+              }
+            },
+            {
+              value: '编辑大小',
+              action: () => {
+                this.store.closeGraphEditMenu()
+                this.store.openGraphEditDialog()
+              }
+            }
+          ], {
+            onDisappear: () => {
+              this.store.closeGraphEditMenu()
+            }
+          })
+      }
     }
   }
 
@@ -677,6 +752,29 @@ export struct MainCanvas {
     this.store.applyGraphToolAt(row, col)
   }
 
+  pickGraphVertexAtPoint(x: number, y: number): GridPos | null {
+    const size = this.getScaledCellSize()
+    if (size <= 0) {
+      return null
+    }
+    const offsetX = this.horizontalScroller.currentOffset().xOffset
+    const offsetY = this.verticalScroller.currentOffset().yOffset
+    const px = x + offsetX
+    const py = y + offsetY
+    const col = Math.round(px / size)
+    const row = Math.round(py / size)
+    if (row < 0 || col < 0) {
+      return null
+    }
+    const dx = px - col * size
+    const dy = py - row * size
+    const threshold = Math.max(6, Math.round(size * 0.25))
+    if (dx * dx + dy * dy > threshold * threshold) {
+      return null
+    }
+    return { row: row, col: col }
+  }
+
   getMinimapColor(type: NodeType): string {
     if (this.store.theme === 'light') {
       switch (type) {
@@ -934,6 +1032,7 @@ export struct MainCanvas {
                 this.ComparePathPolylineOverlay()
               } else if (this.store.currentMapType === MapType.GRAPH) {
                 this.GraphCanvas()
+                this.GraphEditMenuAnchor()
               } else {
                 Column()
                   .width(this.store.mapData.cols * this.getScaledCellSize())
@@ -956,10 +1055,43 @@ export struct MainCanvas {
               }
               const editGrid = this.canEditGrid()
               const editGraph = !editGrid && this.canEditGraph()
-              if (!editGrid && !editGraph) {
+              const graphSelect = this.store.viewMode === 'edit'
+                && this.store.currentMapType === MapType.GRAPH
+                && this.store.currentTool === ToolType.SELECT
+                && this.algorithm === null
+              const graphEdit = this.store.viewMode === 'edit'
+                && this.store.currentMapType === MapType.GRAPH
+                && this.store.currentTool === ToolType.GRAPH_EDIT
+                && this.algorithm === null
+              if (!editGrid && !editGraph && !graphSelect && !graphEdit) {
                 return
               }
               if (event.type === TouchType.Down) {
+                if (graphSelect || graphEdit) {
+                  const v = this.pickGraphVertexAtPoint(t.x, t.y)
+                  if (!v) {
+                    return
+                  }
+                  const node = this.store.getGraphNodeAt(v.row, v.col)
+                  if (!node) {
+                    this.store.clearGraphSelection()
+                    this.store.closeGraphEditMenu()
+                    this.graphDragCandidate = false
+                    this.graphDragNodeId = -1
+                    this.graphDragMoved = false
+                    this.graphToggleOnUp = false
+                    return
+                  }
+                  const sameSelected = this.store.graphSelectedNodeId === node.id
+                  this.store.selectGraphNodeAt(v.row, v.col)
+                  this.graphDragCandidate = true
+                  this.graphDragNodeId = node.id
+                  this.graphDragStartX = t.x
+                  this.graphDragStartY = t.y
+                  this.graphDragMoved = false
+                  this.graphToggleOnUp = sameSelected
+                  return
+                }
                 this.painting = true
                 this.lastPaintKey = ''
                 if (editGrid) {
@@ -970,6 +1102,27 @@ export struct MainCanvas {
                 return
               }
               if (event.type === TouchType.Move) {
+                if (graphSelect || graphEdit) {
+                  if (!this.graphDragCandidate || this.graphDragNodeId <= 0) {
+                    return
+                  }
+                  const dx = t.x - this.graphDragStartX
+                  const dy = t.y - this.graphDragStartY
+                  if (!this.graphDragMoved) {
+                    if (dx * dx + dy * dy > 9) {
+                      this.graphDragMoved = true
+                      this.graphDragging = true
+                    } else {
+                      return
+                    }
+                  }
+                  const v = this.pickGraphVertexAtPoint(t.x, t.y)
+                  if (!v) {
+                    return
+                  }
+                  this.store.moveGraphNodeTo(this.graphDragNodeId, v.row, v.col)
+                  return
+                }
                 if (this.painting) {
                   if (editGrid) {
                     this.applyAtPoint(t.x, t.y)
@@ -980,19 +1133,34 @@ export struct MainCanvas {
                 return
               }
               if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+                if (graphSelect || graphEdit) {
+                  if (this.graphDragCandidate && !this.graphDragMoved && this.graphToggleOnUp && this.graphDragNodeId > 0) {
+                    if (graphSelect) {
+                      this.store.toggleGraphSelectedLabel()
+                    } else {
+                      this.store.openGraphEditMenu()
+                    }
+                  }
+                  this.graphDragCandidate = false
+                  this.graphDragNodeId = -1
+                  this.graphDragMoved = false
+                  this.graphDragging = false
+                  this.graphToggleOnUp = false
+                  return
+                }
                 this.painting = false
                 this.lastPaintKey = ''
               }
             })
           }
-          .scrollable(this.painting ? ScrollDirection.None : ScrollDirection.Vertical)
+          .scrollable((this.painting || this.graphDragging) ? ScrollDirection.None : ScrollDirection.Vertical)
           .scrollBar(BarState.Off)
           .edgeEffect(EdgeEffect.None)
           .onDidScroll(() => {
             this.scrollY = this.verticalScroller.currentOffset().yOffset
           })
         }
-        .scrollable(this.painting ? ScrollDirection.None : ScrollDirection.Horizontal)
+        .scrollable((this.painting || this.graphDragging) ? ScrollDirection.None : ScrollDirection.Horizontal)
         .scrollBar(BarState.Off)
         .edgeEffect(EdgeEffect.None)
         .onDidScroll(() => {

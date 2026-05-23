@@ -5,7 +5,6 @@ import { ToolType, LeftPanelState, MapType } from '../models/MapTypes'
 export struct ToolsPanel {
   @Local store: NavixStore = navixStore
   @Local hoveredTool: ToolType | null = null
-  @Local hoveredAction: boolean = false
 
   build() {
     Column({ space: 8 }) {
@@ -42,17 +41,11 @@ export struct ToolsPanel {
         this.ToolButton(ToolType.RANDOM_STARTING, '生成起点', '在空白区域随机设置起点')
         this.ToolButton(ToolType.RANDOM_FINISHING, '生成终点', '在空白区域随机设置终点')
       } else if (this.store.currentMapType === MapType.GRAPH) {
-        this.ToolButton(ToolType.SELECT, '浏览', '浏览画布与节点信息')
+        this.ToolButton(ToolType.SELECT, '选择', '点击节点选中，显示 ID；再次点击显示/隐藏 Label；支持拖动')
+        this.ToolButton(ToolType.GRAPH_EDIT, '编辑', '点击节点选中；再次点击弹出菜单编辑 Label/颜色/大小；支持拖动')
         this.ToolButton(ToolType.GRAPH_NODE, '节点', '在方格顶点添加节点')
         this.ToolButton(ToolType.GRAPH_ERASER, '删除', '删除顶点上的节点')
-
-        Divider()
-          .color(this.store.getColor('navix_border_color'))
-          .margin({ left: 8, right: 8, top: 2, bottom: 2 })
-
-        this.ActionButton('清空节点', '清空关系图中的所有节点', () => {
-          this.store.clearGraphNodes()
-        })
+        this.ToolButton(ToolType.GRAPH_GENERATE, '生成节点', '在画布范围内随机生成一批节点')
       } else {
         Text('该地图类型暂不支持工具编辑')
           .fontSize(12)
@@ -64,32 +57,6 @@ export struct ToolsPanel {
     .height('100%')
     .padding({ left: 6, right: 6, bottom: 10 })
     .alignItems(HorizontalAlign.Start)
-  }
-
-  @Builder
-  ActionButton(label: string, hint: string, action: () => void) {
-    Column({ space: 2 }) {
-      Text(label)
-        .fontSize(13)
-        .fontColor(this.store.getColor('navix_text_primary'))
-
-      if (this.hoveredAction) {
-        Text(hint)
-          .fontSize(11)
-          .fontColor(this.store.getColor('navix_text_secondary'))
-          .lineHeight(14)
-      }
-    }
-    .width('100%')
-    .padding({ left: 10, right: 10, top: 8, bottom: 8 })
-    .borderRadius(6)
-    .backgroundColor(this.hoveredAction ? this.store.getColor('navix_border_color') : Color.Transparent)
-    .onHover((isHover: boolean) => {
-      this.hoveredAction = isHover
-    })
-    .onClick(() => {
-      action()
-    })
   }
 
   @Builder
@@ -121,7 +88,9 @@ export struct ToolsPanel {
         this.store.generateRandomStarting()
       } else if (tool === ToolType.RANDOM_FINISHING) {
         this.store.generateRandomFinishing()
-      } else if (tool === ToolType.GRAPH_NODE || tool === ToolType.GRAPH_ERASER) {
+      } else if (tool === ToolType.GRAPH_GENERATE) {
+        this.store.generateGraphNodes()
+      } else if (tool === ToolType.GRAPH_NODE || tool === ToolType.GRAPH_ERASER || tool === ToolType.GRAPH_EDIT) {
         this.store.setTool(tool)
       } else {
         this.store.setTool(tool)

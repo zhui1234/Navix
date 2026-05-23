@@ -9,6 +9,7 @@ const backgroundColorsMore3: string[] = ['#F44336', '#E91E63', '#9C27B0', '#3F51
 const gridLineColors: string[] = ['#DDDDDD', '#AAAAAA', '#888888', '#666666', '#444444', '#333333']
 const gridLineColorsMore1: string[] = ['#E0E0E0', '#BDBDBD', '#9E9E9E', '#757575', '#616161', '#424242']
 const gridLineColorsMore2: string[] = ['#FFCDD2', '#BBDEFB', '#C8E6C9', '#FFF9C4', '#E1BEE7', '#B2EBF2']
+const graphNodeColors: string[] = ['#007AFF', '#0A84FF', '#4CAF50', '#F44336', '#FF9800', '#9C27B0', '#00BCD4', '#FFFFFF', '#1A1A1A']
 
 @ComponentV2
 export struct MapSettingsPanel {
@@ -16,6 +17,7 @@ export struct MapSettingsPanel {
   @Local hoveredMapType: MapType | null = null
   @Local showMoreBackgroundColors: boolean = false
   @Local showMoreGridLineColors: boolean = false
+  @Local showMoreGraphNodeColors: boolean = false
   @Local gridColsText: string = `${navixStore.params.gridCols}`
   @Local gridRowsText: string = `${navixStore.params.gridRows}`
   @Local gridColsValid: boolean = true
@@ -552,6 +554,68 @@ export struct MapSettingsPanel {
         }
         .width('100%')
         .padding({ left: 8, right: 8 })
+      }
+
+      Column({ space: 4 }) {
+        Text('节点默认颜色')
+          .fontSize(11)
+          .fontColor(this.store.getColor('navix_text_secondary'))
+          .width('100%')
+          .padding({ left: 8 })
+
+        Row({ space: 6 }) {
+          Row({ space: 6 }) {
+            ForEach(graphNodeColors.slice(0, 5), (color: string) => {
+              Column()
+                .width(24)
+                .height(24)
+                .borderRadius(4)
+                .backgroundColor(color)
+                .border({
+                  width: 1,
+                  color: this.store.params.graphNodeColor === color ? this.store.getColor('navix_accent_highlight') : this.store.getColor('navix_border_color')
+                })
+                .onClick(() => {
+                  this.store.updateParams({ graphNodeColor: color })
+                })
+            })
+          }
+          .layoutWeight(1)
+
+          SymbolGlyph(this.showMoreGraphNodeColors ? $r('sys.symbol.chevron_down') : $r('sys.symbol.chevron_left'))
+            .fontSize(12)
+            .fontColor([this.store.getColor('navix_text_secondary')])
+            .width(24)
+            .height(24)
+            .borderRadius(4)
+            .border({ width: 1, color: this.store.getColor('navix_border_color') })
+            .onClick(() => {
+              this.showMoreGraphNodeColors = !this.showMoreGraphNodeColors
+            })
+        }
+        .width('100%')
+        .padding({ left: 8, right: 8 })
+
+        if (this.showMoreGraphNodeColors) {
+          Row({ space: 6 }) {
+            ForEach(graphNodeColors.slice(5), (color: string) => {
+              Column()
+                .width(24)
+                .height(24)
+                .borderRadius(4)
+                .backgroundColor(color)
+                .border({
+                  width: 1,
+                  color: this.store.params.graphNodeColor === color ? this.store.getColor('navix_accent_highlight') : this.store.getColor('navix_border_color')
+                })
+                .onClick(() => {
+                  this.store.updateParams({ graphNodeColor: color })
+                })
+            })
+          }
+          .width('100%')
+          .padding({ left: 8, right: 8 })
+        }
       }
 
       Column({ space: 4 }) {

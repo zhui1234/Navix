@@ -6,6 +6,7 @@ import { LeftPanel } from '../components/LeftPanel'
 import { RightPanel } from '../components/RightPanel'
 import { MainCanvas } from '../components/MainCanvas'
 import { SettingsCenterDialog } from '../components/SettingsCenterDialog'
+import { GraphNodeEditDialog } from '../components/GraphNodeEditDialog'
 import { TitleBarMenuOverlay } from '../components/TitleBarMenuOverlay'
 import { NavixStore, navixStore } from '../store/NavixStore'
 import { LeftPanelState, RightPanelState, VisualizationMode, AlgorithmType } from '../models/MapTypes'
@@ -167,6 +168,7 @@ struct Index {
 
       TitleBarMenuOverlay()
       SettingsCenterDialog()
+      GraphNodeEditDialog()
     }
     .width('100%')
     .height('100%')

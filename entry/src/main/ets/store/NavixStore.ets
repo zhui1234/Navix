@@ -1,5 +1,6 @@
 import {
   GridPos,
+  GraphNode,
   NodeType,
   MapData,
   LeftPanelState,
@@ -64,7 +65,16 @@ export class NavixStore {
 
   @Trace mapData: MapData = this.createEmptyMap(20, 20)
   @Trace mapVersion: number = 0
-  @Trace graphNodes: GridPos[] = []
+  @Trace graphNodes: GraphNode[] = []
+  @Trace graphSelectedNodeId: number = -1
+  @Trace graphNextNodeId: number = 1
+  @Trace graphSelectedShowLabel: boolean = false
+  @Trace graphEditMenuOpen: boolean = false
+  @Trace graphEditDialogOpen: boolean = false
+  @Trace graphEditTargetId: number = -1
+  @Trace graphEditLabelText: string = ''
+  @Trace graphEditColor: string = ''
+  @Trace graphEditSize: number = 6
   @Trace graphVisualRows: number = 20
   @Trace graphVisualCols: number = 20
   @Trace canvasZoomPercent: number = 100
@@ -82,6 +92,7 @@ export class NavixStore {
     gridLineColor: '',
     showGridLines: true,
     graphNodeRadius: 6,
+    graphNodeColor: '',
     theme: 'light',
     heuristicType: 'manhattan',
     allowDiagonal: false,
@@ -618,8 +629,19 @@ export class NavixStore {
       this.endPos = null
       this.selectedCell = null
       this.selectedCellMenuOpen = false
-      if (this.currentTool === ToolType.START || this.currentTool === ToolType.END || this.currentTool === ToolType.OBSTACLE || this.currentTool === ToolType.ERASER || this.currentTool === ToolType.RANDOM_OBSTACLE || this.currentTool === ToolType.RANDOM_STARTING || this.currentTool === ToolType.RANDOM_FINISHING) {
-        this.currentTool = ToolType.GRAPH_NODE
+      this.setGraphSelectedId(-1)
+      this.graphEditMenuOpen = false
+      this.graphEditDialogOpen = false
+      this.graphEditTargetId = -1
+      if (this.currentTool === null
+        || this.currentTool === ToolType.START
+        || this.currentTool === ToolType.END
+        || this.currentTool === ToolType.OBSTACLE
+        || this.currentTool === ToolType.ERASER
+        || this.currentTool === ToolType.RANDOM_OBSTACLE
+        || this.currentTool === ToolType.RANDOM_STARTING
+        || this.currentTool === ToolType.RANDOM_FINISHING) {
+        this.currentTool = ToolType.SELECT
       }
       if (!this.params.showGridLines) {
         this.updateParams({ showGridLines: true })
@@ -636,9 +658,13 @@ export class NavixStore {
       this.compareResults = []
       this.statusText = '关系图就绪'
     } else {
-      if (this.currentTool === ToolType.GRAPH_NODE || this.currentTool === ToolType.GRAPH_ERASER) {
+      if (this.currentTool === ToolType.GRAPH_NODE || this.currentTool === ToolType.GRAPH_ERASER || this.currentTool === ToolType.GRAPH_GENERATE || this.currentTool === ToolType.GRAPH_EDIT) {
         this.currentTool = null
       }
+      this.setGraphSelectedId(-1)
+      this.graphEditMenuOpen = false
+      this.graphEditDialogOpen = false
+      this.graphEditTargetId = -1
     }
     this.markMapChanged()
     this.obstacleCount = this.computeObstacleCount()
@@ -674,6 +700,7 @@ export class NavixStore {
       gridLineColor: partial.gridLineColor !== undefined ? partial.gridLineColor : prev.gridLineColor,
       showGridLines: partial.showGridLines !== undefined ? partial.showGridLines : prev.showGridLines,
       graphNodeRadius: partial.graphNodeRadius !== undefined ? partial.graphNodeRadius : prev.graphNodeRadius,
+      graphNodeColor: partial.graphNodeColor !== undefined ? partial.graphNodeColor : prev.graphNodeColor,
       theme: partial.theme !== undefined ? partial.theme : prev.theme,
       heuristicType: partial.heuristicType !== undefined ? partial.heuristicType : prev.heuristicType,
       allowDiagonal: partial.allowDiagonal !== undefined ? partial.allowDiagonal : prev.allowDiagonal,
@@ -718,6 +745,30 @@ export class NavixStore {
     }
   }
 
+  private findGraphNodeIndex(row: number, col: number): number {
+    let low = 0
+    let high = this.graphNodes.length - 1
+    while (low <= high) {
+      const mid = low + Math.floor((high - low) / 2)
+      const n = this.graphNodes[mid]
+      if (n.position.row === row) {
+        if (n.position.col === col) {
+          return mid
+        }
+        if (n.position.col < col) {
+          low = mid + 1
+        } else {
+          high = mid - 1
+        }
+      } else if (n.position.row < row) {
+        low = mid + 1
+      } else {
+        high = mid - 1
+      }
+    }
+    return -(low + 1)
+  }
+
   hasGraphNode(row: number, col: number): boolean {
     if (this.currentMapType !== MapType.GRAPH) {
       return false
@@ -725,27 +776,174 @@ export class NavixStore {
     if (row < 0 || col < 0) {
       return false
     }
-    let low = 0
-    let high = this.graphNodes.length - 1
-    while (low <= high) {
-      const mid = low + Math.floor((high - low) / 2)
-      const p = this.graphNodes[mid]
-      if (p.row === row) {
-        if (p.col === col) {
-          return true
-        }
-        if (p.col < col) {
-          low = mid + 1
-        } else {
-          high = mid - 1
-        }
-      } else if (p.row < row) {
-        low = mid + 1
-      } else {
-        high = mid - 1
+    return this.findGraphNodeIndex(row, col) >= 0
+  }
+
+  getGraphNodeAt(row: number, col: number): GraphNode | null {
+    if (this.currentMapType !== MapType.GRAPH) {
+      return null
+    }
+    if (row < 0 || col < 0) {
+      return null
+    }
+    const idx = this.findGraphNodeIndex(row, col)
+    if (idx < 0) {
+      return null
+    }
+    return this.graphNodes[idx]
+  }
+
+  private findGraphNodeIndexById(id: number): number {
+    if (!Number.isFinite(id) || id <= 0) {
+      return -1
+    }
+    for (let i = 0; i < this.graphNodes.length; i++) {
+      if (this.graphNodes[i].id === id) {
+        return i
       }
     }
-    return false
+    return -1
+  }
+
+  getSelectedGraphNode(): GraphNode | null {
+    if (this.currentMapType !== MapType.GRAPH) {
+      return null
+    }
+    if (this.graphSelectedNodeId <= 0) {
+      return null
+    }
+    const idx = this.findGraphNodeIndexById(this.graphSelectedNodeId)
+    if (idx < 0) {
+      return null
+    }
+    return this.graphNodes[idx]
+  }
+
+  private getDefaultGraphNodeColor(): string {
+    if (this.params.graphNodeColor && this.params.graphNodeColor.length > 0) {
+      return this.params.graphNodeColor
+    }
+    return this.getColor('navix_accent_highlight')
+  }
+
+  private getDefaultGraphNodeSize(): number {
+    const v = this.params.graphNodeRadius
+    return Number.isFinite(v) && v > 0 ? v : 6
+  }
+
+  private setGraphSelectedId(id: number): void {
+    const safeId = Number.isFinite(id) ? id : -1
+    if (this.graphSelectedNodeId === safeId) {
+      return
+    }
+    this.graphSelectedNodeId = safeId
+    this.graphSelectedShowLabel = false
+    this.graphEditMenuOpen = false
+    const next: GraphNode[] = []
+    for (let i = 0; i < this.graphNodes.length; i++) {
+      const n = this.graphNodes[i]
+      const selected = safeId > 0 && n.id === safeId
+      if (n.isSelected === selected) {
+        next.push(n)
+      } else {
+        const nn: GraphNode = {
+          id: n.id,
+          label: n.label,
+          position: { row: n.position.row, col: n.position.col },
+          color: n.color,
+          size: n.size,
+          isSelected: selected
+        }
+        next.push(nn)
+      }
+    }
+    this.graphNodes = next
+  }
+
+  clearGraphSelection(): void {
+    this.setGraphSelectedId(-1)
+  }
+
+  selectGraphNodeAt(row: number, col: number): void {
+    const node = this.getGraphNodeAt(row, col)
+    if (!node) {
+      this.setGraphSelectedId(-1)
+      return
+    }
+    this.setGraphSelectedId(node.id)
+  }
+
+  toggleGraphSelectedLabel(): void {
+    if (this.currentMapType !== MapType.GRAPH) {
+      return
+    }
+    if (this.graphSelectedNodeId <= 0) {
+      return
+    }
+    this.graphSelectedShowLabel = !this.graphSelectedShowLabel
+  }
+
+  moveGraphNodeTo(id: number, row: number, col: number): void {
+    if (this.currentMapType !== MapType.GRAPH) {
+      return
+    }
+    if (row < 0 || col < 0) {
+      return
+    }
+    const idx = this.findGraphNodeIndexById(id)
+    if (idx < 0) {
+      return
+    }
+    const cur = this.graphNodes[idx]
+    if (cur.position.row === row && cur.position.col === col) {
+      return
+    }
+    const occupiedIdx = this.findGraphNodeIndex(row, col)
+    if (occupiedIdx >= 0) {
+      return
+    }
+    this.ensureGraphVisualBounds(row, col)
+    const moved: GraphNode = {
+      id: cur.id,
+      label: cur.label,
+      position: { row: row, col: col },
+      color: cur.color,
+      size: cur.size,
+      isSelected: true
+    }
+    const next: GraphNode[] = []
+    let inserted = false
+    for (let i = 0; i < this.graphNodes.length; i++) {
+      if (i === idx) {
+        continue
+      }
+      const n = this.graphNodes[i]
+      if (!inserted) {
+        if (n.position.row > moved.position.row || (n.position.row === moved.position.row && n.position.col > moved.position.col)) {
+          next.push(moved)
+          inserted = true
+        }
+      }
+      if (n.isSelected) {
+        const nn: GraphNode = {
+          id: n.id,
+          label: n.label,
+          position: { row: n.position.row, col: n.position.col },
+          color: n.color,
+          size: n.size,
+          isSelected: false
+        }
+        next.push(nn)
+      } else {
+        next.push(n)
+      }
+    }
+    if (!inserted) {
+      next.push(moved)
+    }
+    this.graphNodes = next
+    this.graphSelectedNodeId = moved.id
+    this.markMapChanged()
   }
 
   setGraphNode(row: number, col: number, value: boolean): void {
@@ -756,56 +954,64 @@ export class NavixStore {
       return
     }
 
-    let low = 0
-    let high = this.graphNodes.length - 1
-    let foundIndex = -1
-    while (low <= high) {
-      const mid = low + Math.floor((high - low) / 2)
-      const p = this.graphNodes[mid]
-      if (p.row === row) {
-        if (p.col === col) {
-          foundIndex = mid
-          break
-        }
-        if (p.col < col) {
-          low = mid + 1
-        } else {
-          high = mid - 1
-        }
-      } else if (p.row < row) {
-        low = mid + 1
-      } else {
-        high = mid - 1
-      }
-    }
-
+    const idx = this.findGraphNodeIndex(row, col)
     if (value) {
-      if (foundIndex >= 0) {
+      if (idx >= 0) {
+        this.setGraphSelectedId(this.graphNodes[idx].id)
         return
       }
       this.ensureGraphVisualBounds(row, col)
-      const insertAt = low
-      const next: GridPos[] = []
+      const insertAt = -idx - 1
+      const next: GraphNode[] = []
       for (let i = 0; i < insertAt; i++) {
         next.push(this.graphNodes[i])
       }
-      const node: GridPos = { row: row, col: col }
+      const id = this.graphNextNodeId > 0 ? this.graphNextNodeId : 1
+      const node: GraphNode = {
+        id: id,
+        label: '',
+        position: { row: row, col: col },
+        color: this.getDefaultGraphNodeColor(),
+        size: this.getDefaultGraphNodeSize(),
+        isSelected: true
+      }
+      this.graphNextNodeId = id + 1
       next.push(node)
       for (let i = insertAt; i < this.graphNodes.length; i++) {
-        next.push(this.graphNodes[i])
+        const n = this.graphNodes[i]
+        if (n.isSelected) {
+          const nn: GraphNode = {
+            id: n.id,
+            label: n.label,
+            position: { row: n.position.row, col: n.position.col },
+            color: n.color,
+            size: n.size,
+            isSelected: false
+          }
+          next.push(nn)
+        } else {
+          next.push(n)
+        }
       }
       this.graphNodes = next
+      this.graphSelectedNodeId = node.id
+      this.graphSelectedShowLabel = false
+      this.graphEditMenuOpen = false
     } else {
-      if (foundIndex < 0) {
+      if (idx < 0) {
         return
       }
-      const next: GridPos[] = []
+      const removed = this.graphNodes[idx]
+      const next: GraphNode[] = []
       for (let i = 0; i < this.graphNodes.length; i++) {
-        if (i !== foundIndex) {
+        if (i !== idx) {
           next.push(this.graphNodes[i])
         }
       }
       this.graphNodes = next
+      if (this.graphSelectedNodeId === removed.id) {
+        this.setGraphSelectedId(-1)
+      }
     }
     this.markMapChanged()
   }
@@ -815,7 +1021,113 @@ export class NavixStore {
       return
     }
     this.graphNodes = []
+    this.graphSelectedNodeId = -1
+    this.graphNextNodeId = 1
+    this.graphSelectedShowLabel = false
+    this.graphEditMenuOpen = false
+    this.graphEditDialogOpen = false
     this.markMapChanged()
+  }
+
+  openGraphEditMenu(): void {
+    if (this.currentMapType !== MapType.GRAPH) {
+      return
+    }
+    if (this.graphSelectedNodeId <= 0) {
+      return
+    }
+    this.graphEditMenuOpen = true
+  }
+
+  closeGraphEditMenu(): void {
+    this.graphEditMenuOpen = false
+  }
+
+  openGraphEditDialog(): void {
+    if (this.currentMapType !== MapType.GRAPH) {
+      return
+    }
+    if (this.graphSelectedNodeId <= 0) {
+      return
+    }
+    const idx = this.findGraphNodeIndexById(this.graphSelectedNodeId)
+    if (idx < 0) {
+      return
+    }
+    const n = this.graphNodes[idx]
+    this.graphEditTargetId = n.id
+    this.graphEditLabelText = n.label
+    this.graphEditColor = n.color
+    this.graphEditSize = n.size
+    this.graphEditDialogOpen = true
+  }
+
+  closeGraphEditDialog(): void {
+    this.graphEditDialogOpen = false
+    this.graphEditTargetId = -1
+  }
+
+  applyGraphEditDialog(): void {
+    if (!this.graphEditDialogOpen) {
+      return
+    }
+    const id = this.graphEditTargetId
+    if (id <= 0) {
+      return
+    }
+    const idx = this.findGraphNodeIndexById(id)
+    if (idx < 0) {
+      return
+    }
+    const prev = this.graphNodes[idx]
+    const label = this.graphEditLabelText
+    const color = this.graphEditColor
+    const size = this.graphEditSize
+    const nextNodes: GraphNode[] = []
+    for (let i = 0; i < this.graphNodes.length; i++) {
+      if (i === idx) {
+        const n: GraphNode = {
+          id: prev.id,
+          label: label,
+          position: { row: prev.position.row, col: prev.position.col },
+          color: color,
+          size: size,
+          isSelected: prev.isSelected
+        }
+        nextNodes.push(n)
+      } else {
+        nextNodes.push(this.graphNodes[i])
+      }
+    }
+    this.graphNodes = nextNodes
+    this.graphEditDialogOpen = false
+    this.graphEditTargetId = -1
+    this.markMapChanged()
+  }
+
+  generateGraphNodes(count: number = 30): void {
+    if (this.currentMapType !== MapType.GRAPH) {
+      return
+    }
+    const safeCount = count > 0 ? count : 0
+    if (safeCount === 0) {
+      return
+    }
+    const maxRow = this.graphVisualRows
+    const maxCol = this.graphVisualCols
+    let added = 0
+    let attempts = 0
+    while (added < safeCount && attempts < safeCount * 40) {
+      attempts++
+      const row = Math.floor(Math.random() * (maxRow + 1))
+      const col = Math.floor(Math.random() * (maxCol + 1))
+      if (this.findGraphNodeIndex(row, col) >= 0) {
+        continue
+      }
+      this.setGraphNode(row, col, true)
+      added++
+    }
+    this.statusText = `已生成 ${added} 个节点`
   }
 
   applyGraphToolAt(row: number, col: number): void {
@@ -823,6 +1135,10 @@ export class NavixStore {
       return
     }
     if (this.currentTool === null || this.currentTool === ToolType.SELECT) {
+      return
+    }
+    if (this.currentTool === ToolType.GRAPH_GENERATE) {
+      this.generateGraphNodes()
       return
     }
     if (this.currentTool === ToolType.GRAPH_NODE) {
@@ -1605,6 +1921,8 @@ export class NavixStore {
     this.graphVisualRows = safeRows
     this.graphVisualCols = safeCols
     this.graphNodes = []
+    this.graphSelectedNodeId = -1
+    this.graphNextNodeId = 1
     this.markMapChanged()
     this.statusText = '关系图已生成'
   }

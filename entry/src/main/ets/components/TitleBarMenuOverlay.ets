@@ -115,13 +115,11 @@ export struct TitleBarMenuOverlay {
         .color(this.store.getColor('navix_border_color'))
         .margin({ left: 10, right: 10, top: 4, bottom: 4 })
       if (this.store.currentMapType === MapType.GRAPH) {
-        this.MenuAction('浏览', this.store.currentTool === ToolType.SELECT, 'tools-graph-select', () => this.store.setTool(ToolType.SELECT))
+        this.MenuAction('选择', this.store.currentTool === ToolType.SELECT, 'tools-graph-select', () => this.store.setTool(ToolType.SELECT))
+        this.MenuAction('编辑', this.store.currentTool === ToolType.GRAPH_EDIT, 'tools-graph-edit', () => this.store.setTool(ToolType.GRAPH_EDIT))
         this.MenuAction('节点', this.store.currentTool === ToolType.GRAPH_NODE, 'tools-graph-node', () => this.store.setTool(ToolType.GRAPH_NODE))
         this.MenuAction('删除', this.store.currentTool === ToolType.GRAPH_ERASER, 'tools-graph-eraser', () => this.store.setTool(ToolType.GRAPH_ERASER))
-        Divider()
-          .color(this.store.getColor('navix_border_color'))
-          .margin({ left: 10, right: 10, top: 4, bottom: 4 })
-        this.MenuAction('清空节点', false, 'tools-graph-clear', () => this.store.clearGraphNodes())
+        this.MenuAction('生成节点', false, 'tools-graph-generate', () => this.store.generateGraphNodes())
       } else {
         this.MenuAction('选择', this.store.currentTool === ToolType.SELECT, 'tools-select', () => this.store.setTool(ToolType.SELECT))
         this.MenuAction('起点', this.store.currentTool === ToolType.START, 'tools-start', () => this.store.setTool(ToolType.START))

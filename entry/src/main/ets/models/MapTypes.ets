@@ -3,6 +3,15 @@ export interface GridPos {
   col: number
 }
 
+export interface GraphNode {
+  id: number
+  label: string
+  position: GridPos
+  color: string
+  size: number
+  isSelected: boolean
+}
+
 export enum NodeType {
   EMPTY = 0,
   START = 1,
@@ -41,7 +50,9 @@ export enum ToolType {
   RANDOM_STARTING = 6,
   RANDOM_FINISHING = 7,
   GRAPH_NODE = 8,
-  GRAPH_ERASER = 9
+  GRAPH_ERASER = 9,
+  GRAPH_GENERATE = 10,
+  GRAPH_EDIT = 11
 }
 
 export enum AlgorithmType {
@@ -87,6 +98,7 @@ export interface NavixParams {
   gridLineColor: string
   showGridLines: boolean
   graphNodeRadius: number
+  graphNodeColor: string
   theme: 'light' | 'dark'
   heuristicType: HeuristicType
   allowDiagonal: boolean
