@@ -41,11 +41,14 @@ export struct ToolsPanel {
         this.ToolButton(ToolType.RANDOM_STARTING, '生成起点', '在空白区域随机设置起点')
         this.ToolButton(ToolType.RANDOM_FINISHING, '生成终点', '在空白区域随机设置终点')
       } else if (this.store.currentMapType === MapType.GRAPH) {
-        this.ToolButton(ToolType.SELECT, '选择', '点击节点选中，显示 ID；再次点击显示/隐藏 Label；支持拖动')
+        this.ToolButton(ToolType.SELECT, '选择', '点击节点选中；再次点击进入连线，移动到目标节点点击创建路径；支持拖动')
+        this.ToolButton(ToolType.START, '起点', '点击节点设置为起点')
+        this.ToolButton(ToolType.END, '终点', '点击节点设置为终点')
+        this.ToolButton(ToolType.GRAPH_PATH, '路径', '点击节点进入连线，移动到目标节点点击创建路径')
         this.ToolButton(ToolType.GRAPH_EDIT, '编辑', '点击节点选中；再次点击弹出菜单编辑 Label/颜色/大小；支持拖动')
         this.ToolButton(ToolType.GRAPH_NODE, '节点', '在方格顶点添加节点')
-        this.ToolButton(ToolType.GRAPH_ERASER, '删除', '删除顶点上的节点')
-        this.ToolButton(ToolType.GRAPH_GENERATE, '生成节点', '在画布范围内随机生成一批节点')
+        this.ToolButton(ToolType.GRAPH_ERASER, '删除', '删除顶点上的节点或路径')
+        this.ToolButton(ToolType.GRAPH_GENERATE, '矩阵生成', '输入节点数与关系矩阵生成节点与带权边')
       } else {
         Text('该地图类型暂不支持工具编辑')
           .fontSize(12)
@@ -89,8 +92,8 @@ export struct ToolsPanel {
       } else if (tool === ToolType.RANDOM_FINISHING) {
         this.store.generateRandomFinishing()
       } else if (tool === ToolType.GRAPH_GENERATE) {
-        this.store.generateGraphNodes()
-      } else if (tool === ToolType.GRAPH_NODE || tool === ToolType.GRAPH_ERASER || tool === ToolType.GRAPH_EDIT) {
+        this.store.openGraphMatrixDialog()
+      } else if (tool === ToolType.GRAPH_NODE || tool === ToolType.GRAPH_ERASER || tool === ToolType.GRAPH_EDIT || tool === ToolType.GRAPH_PATH) {
         this.store.setTool(tool)
       } else {
         this.store.setTool(tool)

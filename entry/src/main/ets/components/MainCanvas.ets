@@ -1,5 +1,5 @@
 import { NavixStore, navixStore, AlgorithmCompareResult } from '../store/NavixStore'
-import { NodeType, ToolType, MapType, AlgorithmSpec, VisualizationMode, GridPos } from '../models/MapTypes'
+import { NodeType, ToolType, MapType, AlgorithmSpec, VisualizationMode, GridPos, GraphNode } from '../models/MapTypes'
 
 const MINIMAP_SIZE: number = 120
 const MINIMAP_CELLS: number = 40
@@ -11,6 +11,35 @@ interface MinimapViewRect {
   y: number
   w: number
   h: number
+}
+
+interface MinimapViewportSize {
+  vw: number
+  vh: number
+}
+
+interface GraphMinimapBounds {
+  minRow: number
+  minCol: number
+  maxRow: number
+  maxCol: number
+}
+
+interface GraphEdgeEndpoints {
+  x1: number
+  y1: number
+  x2: number
+  y2: number
+}
+
+interface QuadraticControlPoint {
+  cx: number
+  cy: number
+}
+
+interface CanvasPoint {
+  x: number
+  y: number
 }
 
 function createIndices(count: number): number[] {
@@ -46,6 +75,17 @@ export struct MainCanvas {
   @Local private graphDragStartY: number = 0
   @Local private graphDragMoved: boolean = false
   @Local private graphToggleOnUp: boolean = false
+  @Local private graphLinking: boolean = false
+  @Local private graphLinkSourceId: number = -1
+  @Local private graphLinkPreviewX: number = 0
+  @Local private graphLinkPreviewY: number = 0
+  @Local private graphLinkHoverNodeId: number = -1
+  @Local private graphPanHValue: number = 0
+  @Local private graphPanVValue: number = 0
+  @Local private graphPanHStartPos: number = 0
+  @Local private graphPanVStartPos: number = 0
+  @Local private graphPanResetHId: number = -1
+  @Local private graphPanResetVId: number = -1
   @Local private canvasWidth: number = 0
   @Local private canvasHeight: number = 0
   @Local private scrollX: number = 0
@@ -76,6 +116,7 @@ export struct MainCanvas {
       && this.store.currentTool !== null
       && this.store.currentTool !== ToolType.SELECT
       && this.store.currentTool !== ToolType.GRAPH_EDIT
+      && this.store.currentTool !== ToolType.GRAPH_PATH
       && this.algorithm === null
   }
 
@@ -291,12 +332,24 @@ export struct MainCanvas {
     const cell = this.getScaledCellSize()
     const r = this.store.params.graphNodeRadius
     const nodes = this.store.graphNodes.length
+    const edges = this.store.graphEdges.length
     const selectedId = this.store.graphSelectedNodeId
+    const startId = this.store.graphStartNodeId
+    const endId = this.store.graphEndNodeId
+    const compare = this.store.compareVersion
+    const vMode = this.store.visualizationMode
+    const vStep = this.store.currentStep
+    const vAlgo = this.store.visualizationAlgorithmId ? this.store.visualizationAlgorithmId : ''
     const showLabel = this.store.graphSelectedShowLabel ? 1 : 0
+    const linking = this.graphLinking ? 1 : 0
+    const linkSource = this.graphLinkSourceId
+    const linkHover = this.graphLinkHoverNodeId
+    const linkX = Math.round(this.graphLinkPreviewX)
+    const linkY = Math.round(this.graphLinkPreviewY)
     const colors = `${this.store.params.backgroundColor}|${this.store.params.gridLineColor}`
     const vw = this.canvasWidth > 0 ? Math.max(1, this.canvasWidth - SCROLL_BAR_SIZE) : 1
     const vh = this.canvasHeight > 0 ? Math.max(1, this.canvasHeight - SCROLL_BAR_SIZE) : 1
-    return `${this.store.mapVersion}-${this.store.graphVisualRows}x${this.store.graphVisualCols}-${cell}-${r}-${nodes}-${selectedId}-${showLabel}-${this.store.params.showGridLines ? 1 : 0}-${this.store.theme}-${colors}-${vw}x${vh}`
+    return `${this.store.mapVersion}-${this.store.graphVisualRows}x${this.store.graphVisualCols}-${cell}-${r}-${nodes}-${edges}-${selectedId}-${startId}-${endId}-${compare}-${vMode}-${vStep}-${vAlgo}-${showLabel}-${linking}-${linkSource}-${linkHover}-${linkX},${linkY}-${this.store.params.showGridLines ? 1 : 0}-${this.store.theme}-${colors}-${vw}x${vh}-${this.store.params.graphEdgeDirection}`
   }
 
   private getGraphBackgroundColor(): string {
@@ -314,6 +367,186 @@ export struct MainCanvas {
     const r = Number.isFinite(nodeSize) && nodeSize > 0 ? nodeSize : this.store.params.graphNodeRadius
     const scaled = Math.round(r * this.store.canvasZoomPercent / 100)
     return Math.max(2, scaled)
+  }
+
+  private getGraphEdgeWidth(edgeSize: number): number {
+    const w = Number.isFinite(edgeSize) && edgeSize > 0 ? edgeSize : 2
+    const scaled = Math.round(w * this.store.canvasZoomPercent / 100)
+    return Math.max(1, scaled)
+  }
+
+  private drawArrow(ctx: CanvasRenderingContext2D, x1: number, y1: number, x2: number, y2: number, color: string, width: number): void {
+    ctx.beginPath()
+    ctx.moveTo(x1, y1)
+    ctx.lineTo(x2, y2)
+    ctx.lineWidth = width
+    ctx.strokeStyle = color
+    ctx.lineJoin = 'round'
+    ctx.lineCap = 'round'
+    ctx.stroke()
+
+    const dx = x2 - x1
+    const dy = y2 - y1
+    const len = Math.sqrt(dx * dx + dy * dy)
+    if (len < 1e-6) {
+      return
+    }
+    const ux = dx / len
+    const uy = dy / len
+    const headLen = Math.max(10, Math.round(width * 6))
+    const headW = Math.max(8, Math.round(width * 4))
+    const bx = x2 - ux * headLen
+    const by = y2 - uy * headLen
+    const nx = -uy
+    const ny = ux
+    const lx = bx + nx * headW
+    const ly = by + ny * headW
+    const rx = bx - nx * headW
+    const ry = by - ny * headW
+
+    ctx.beginPath()
+    ctx.moveTo(lx, ly)
+    ctx.lineTo(x2, y2)
+    ctx.lineTo(rx, ry)
+    ctx.lineWidth = width
+    ctx.strokeStyle = color
+    ctx.lineJoin = 'round'
+    ctx.lineCap = 'round'
+    ctx.stroke()
+  }
+
+  private drawLine(ctx: CanvasRenderingContext2D, x1: number, y1: number, x2: number, y2: number, color: string, width: number): void {
+    ctx.beginPath()
+    ctx.moveTo(x1, y1)
+    ctx.lineTo(x2, y2)
+    ctx.lineWidth = width
+    ctx.strokeStyle = color
+    ctx.lineJoin = 'round'
+    ctx.lineCap = 'round'
+    ctx.stroke()
+  }
+
+  private getQuadraticControlPoint(x1: number, y1: number, x2: number, y2: number, offset: number): QuadraticControlPoint {
+    const mx = (x1 + x2) / 2
+    const my = (y1 + y2) / 2
+    const dx = x2 - x1
+    const dy = y2 - y1
+    const len = Math.sqrt(dx * dx + dy * dy)
+    if (len < 1e-6) {
+      const cp: QuadraticControlPoint = { cx: mx, cy: my }
+      return cp
+    }
+    const nx = -dy / len
+    const ny = dx / len
+    const cp: QuadraticControlPoint = { cx: mx + nx * offset, cy: my + ny * offset }
+    return cp
+  }
+
+  private getQuadraticMidPoint(x1: number, y1: number, cx: number, cy: number, x2: number, y2: number): CanvasPoint {
+    const p: CanvasPoint = { x: (x1 + 2 * cx + x2) / 4, y: (y1 + 2 * cy + y2) / 4 }
+    return p
+  }
+
+  private drawQuadraticLine(ctx: CanvasRenderingContext2D, x1: number, y1: number, x2: number, y2: number, offset: number, color: string, width: number): void {
+    const cp = this.getQuadraticControlPoint(x1, y1, x2, y2, offset)
+    ctx.beginPath()
+    ctx.moveTo(x1, y1)
+    ctx.quadraticCurveTo(cp.cx, cp.cy, x2, y2)
+    ctx.lineWidth = width
+    ctx.strokeStyle = color
+    ctx.lineJoin = 'round'
+    ctx.lineCap = 'round'
+    ctx.stroke()
+  }
+
+  private drawQuadraticArrow(ctx: CanvasRenderingContext2D, x1: number, y1: number, x2: number, y2: number, offset: number, color: string, width: number): void {
+    const cp = this.getQuadraticControlPoint(x1, y1, x2, y2, offset)
+    ctx.beginPath()
+    ctx.moveTo(x1, y1)
+    ctx.quadraticCurveTo(cp.cx, cp.cy, x2, y2)
+    ctx.lineWidth = width
+    ctx.strokeStyle = color
+    ctx.lineJoin = 'round'
+    ctx.lineCap = 'round'
+    ctx.stroke()
+
+    const dx = x2 - cp.cx
+    const dy = y2 - cp.cy
+    const len = Math.sqrt(dx * dx + dy * dy)
+    if (len < 1e-6) {
+      return
+    }
+    const ux = dx / len
+    const uy = dy / len
+    const headLen = Math.max(10, Math.round(width * 6))
+    const headW = Math.max(8, Math.round(width * 4))
+    const bx = x2 - ux * headLen
+    const by = y2 - uy * headLen
+    const nx = -uy
+    const ny = ux
+    const lx = bx + nx * headW
+    const ly = by + ny * headW
+    const rx = bx - nx * headW
+    const ry = by - ny * headW
+
+    ctx.beginPath()
+    ctx.moveTo(lx, ly)
+    ctx.lineTo(x2, y2)
+    ctx.lineTo(rx, ry)
+    ctx.lineWidth = width
+    ctx.strokeStyle = color
+    ctx.lineJoin = 'round'
+    ctx.lineCap = 'round'
+    ctx.stroke()
+  }
+
+  private computeGraphEdgeEndpoints(source: GraphNode, target: GraphNode, cell: number): GraphEdgeEndpoints {
+    const x1 = source.position.col * cell
+    const y1 = source.position.row * cell
+    const x2 = target.position.col * cell
+    const y2 = target.position.row * cell
+    const dx = x2 - x1
+    const dy = y2 - y1
+    const len = Math.sqrt(dx * dx + dy * dy)
+    const pts: GraphEdgeEndpoints = { x1: x1, y1: y1, x2: x2, y2: y2 }
+    if (len < 1e-6) {
+      return pts
+    }
+    const gap = Math.max(2, Math.round(2 * this.store.canvasZoomPercent / 100))
+    const sr = this.getGraphNodeRadius(source.size) + gap
+    const tr = this.getGraphNodeRadius(target.size) + gap
+    if (len <= sr + tr + 2) {
+      return pts
+    }
+    const ux = dx / len
+    const uy = dy / len
+    pts.x1 = x1 + ux * sr
+    pts.y1 = y1 + uy * sr
+    pts.x2 = x2 - ux * tr
+    pts.y2 = y2 - uy * tr
+    return pts
+  }
+
+  private computeGraphPreviewEndpoints(source: GraphNode, x2: number, y2: number, cell: number): GraphEdgeEndpoints {
+    const x1 = source.position.col * cell
+    const y1 = source.position.row * cell
+    const dx = x2 - x1
+    const dy = y2 - y1
+    const len = Math.sqrt(dx * dx + dy * dy)
+    const pts: GraphEdgeEndpoints = { x1: x1, y1: y1, x2: x2, y2: y2 }
+    if (len < 1e-6) {
+      return pts
+    }
+    const gap = Math.max(2, Math.round(2 * this.store.canvasZoomPercent / 100))
+    const sr = this.getGraphNodeRadius(source.size) + gap
+    if (len <= sr + 2) {
+      return pts
+    }
+    const ux = dx / len
+    const uy = dy / len
+    pts.x1 = x1 + ux * sr
+    pts.y1 = y1 + uy * sr
+    return pts
   }
 
   private drawGraphCanvas(): void {
@@ -355,24 +588,170 @@ export struct MainCanvas {
       ctx.stroke()
     }
 
+    if (this.store.graphEdges.length > 0) {
+      const directed = this.store.params.graphEdgeDirection === 'directed'
+      const pairSet: Set<string> = new Set<string>()
+      if (directed) {
+        for (let i = 0; i < this.store.graphEdges.length; i++) {
+          const e = this.store.graphEdges[i]
+          pairSet.add(`${e.sourceId}_${e.targetId}`)
+        }
+      }
+      for (let i = 0; i < this.store.graphEdges.length; i++) {
+        const e = this.store.graphEdges[i]
+        const s = this.store.getGraphNodeById(e.sourceId)
+        const t = this.store.getGraphNodeById(e.targetId)
+        if (!s || !t) {
+          continue
+        }
+        const pts = this.computeGraphEdgeEndpoints(s, t, cell)
+        const w = this.getGraphEdgeWidth(e.size)
+        const c = e.color && e.color.length > 0 ? e.color : this.store.getDefaultGraphEdgeColor()
+        let curved = false
+        let mx = (pts.x1 + pts.x2) / 2
+        let my = (pts.y1 + pts.y2) / 2
+        if (directed && pairSet.has(`${e.targetId}_${e.sourceId}`) && e.sourceId !== e.targetId) {
+          const sign = e.sourceId < e.targetId ? 1 : -1
+          const curve = sign * Math.max(10, Math.round(10 * this.store.canvasZoomPercent / 100))
+          this.drawQuadraticArrow(ctx, pts.x1, pts.y1, pts.x2, pts.y2, curve, c, w)
+          const cp = this.getQuadraticControlPoint(pts.x1, pts.y1, pts.x2, pts.y2, curve)
+          const mid = this.getQuadraticMidPoint(pts.x1, pts.y1, cp.cx, cp.cy, pts.x2, pts.y2)
+          mx = mid.x
+          my = mid.y
+          curved = true
+        } else if (this.store.params.graphEdgeDirection === 'bidirectional') {
+          this.drawLine(ctx, pts.x1, pts.y1, pts.x2, pts.y2, c, w)
+        } else {
+          this.drawArrow(ctx, pts.x1, pts.y1, pts.x2, pts.y2, c, w)
+        }
+        if (e.label && e.label.length > 0) {
+          if (!curved) {
+            mx = (pts.x1 + pts.x2) / 2
+            my = (pts.y1 + pts.y2) / 2
+          }
+          ctx.font = `12px sans-serif`
+          ctx.fillStyle = this.store.getColor('navix_text_primary')
+          ctx.fillText(e.label, mx + 6, my - 6)
+        }
+      }
+    }
+
+    if (this.store.visualizationMode === VisualizationMode.NONE && this.store.compareResults.length > 0) {
+      const baseW = Math.max(2, this.getGraphEdgeWidth(4))
+      const offsetStep = baseW + Math.max(6, Math.round(6 * this.store.canvasZoomPercent / 100))
+      const baseOffset = this.store.compareResults.length > 1 ? (this.store.compareResults.length - 1) / 2 : 0
+      for (let i = 0; i < this.store.compareResults.length; i++) {
+        const r = this.store.compareResults[i]
+        if (!r.implemented || r.graphPathIds.length <= 1) {
+          continue
+        }
+        const spec = this.store.getAlgorithmSpecById(r.algoId)
+        const cc = spec ? this.store.getAlgorithmPathColor(spec) : this.store.getColor('navix_accent_highlight')
+        const ww = baseW
+        const off = offsetStep * (i - baseOffset)
+        for (let k = 0; k + 1 < r.graphPathIds.length; k++) {
+          const a = this.store.getGraphNodeById(r.graphPathIds[k])
+          const b = this.store.getGraphNodeById(r.graphPathIds[k + 1])
+          if (!a || !b) {
+            continue
+          }
+          const pts = this.computeGraphEdgeEndpoints(a, b, cell)
+          const curve = off * 0.85
+          if (this.store.params.graphEdgeDirection === 'bidirectional') {
+            if (Math.abs(curve) > 0.5) {
+              this.drawQuadraticLine(ctx, pts.x1, pts.y1, pts.x2, pts.y2, curve, cc, ww)
+            } else {
+              this.drawLine(ctx, pts.x1, pts.y1, pts.x2, pts.y2, cc, ww)
+            }
+          } else {
+            if (Math.abs(curve) > 0.5) {
+              this.drawQuadraticArrow(ctx, pts.x1, pts.y1, pts.x2, pts.y2, curve, cc, ww)
+            } else {
+              this.drawArrow(ctx, pts.x1, pts.y1, pts.x2, pts.y2, cc, ww)
+            }
+          }
+        }
+      }
+    }
+
+    if (this.graphLinking && this.graphLinkSourceId > 0) {
+      const s = this.store.getGraphNodeById(this.graphLinkSourceId)
+      if (s) {
+        const pts = this.computeGraphPreviewEndpoints(s, this.graphLinkPreviewX, this.graphLinkPreviewY, cell)
+        const c = this.store.getDefaultGraphEdgeColor()
+        const w = this.getGraphEdgeWidth(2)
+        if (this.store.params.graphEdgeDirection === 'bidirectional') {
+          this.drawLine(ctx, pts.x1, pts.y1, pts.x2, pts.y2, c, w)
+        } else {
+          this.drawArrow(ctx, pts.x1, pts.y1, pts.x2, pts.y2, c, w)
+        }
+      }
+    }
+
     if (this.store.graphNodes.length > 0) {
+      const showVis = this.store.visualizationMode !== VisualizationMode.NONE && this.store.visualizationAlgorithmId !== null
+      const isLast = showVis && this.store.searchSteps.length > 0 && this.store.currentStep >= this.store.searchSteps.length - 1
       for (let i = 0; i < this.store.graphNodes.length; i++) {
         const p = this.store.graphNodes[i]
         const x = p.position.col * cell
         const y = p.position.row * cell
         const selected = p.id === this.store.graphSelectedNodeId
+        const isStart = p.id === this.store.graphStartNodeId
+        const isEnd = p.id === this.store.graphEndNodeId
         const radius = this.getGraphNodeRadius(p.size)
-        const drawR = selected ? radius + 2 : radius
-        const nodeColor = p.color && p.color.length > 0 ? p.color : this.store.getColor('navix_accent_highlight')
+        const drawR = radius
+        const selectedR = radius + 2
+        if (showVis) {
+          if (isLast && this.store.visualizationFound && p.id >= 0 && p.id < this.store.visualizationPathMask.length && this.store.visualizationPathMask[p.id]) {
+            const c = this.withAlpha(this.store.getColor('navix_node_path'), this.store.theme === 'light' ? '88' : 'AA')
+            ctx.beginPath()
+            ctx.arc(x, y, drawR + Math.max(4, Math.round(drawR * 0.4)), 0, Math.PI * 2)
+            ctx.lineWidth = Math.max(2, Math.round(drawR * 0.25))
+            ctx.strokeStyle = c
+            ctx.stroke()
+          } else if (p.id === this.store.visualizationCurrentId) {
+            ctx.beginPath()
+            ctx.arc(x, y, drawR + Math.max(4, Math.round(drawR * 0.4)), 0, Math.PI * 2)
+            ctx.lineWidth = Math.max(2, Math.round(drawR * 0.25))
+            ctx.strokeStyle = this.store.getColor('navix_accent_highlight')
+            ctx.stroke()
+          } else if (p.id >= 0 && p.id < this.store.visualizationClosedMask.length && this.store.visualizationClosedMask[p.id]) {
+            const c = this.withAlpha(this.store.getColor('navix_node_explored'), this.store.theme === 'light' ? '77' : '99')
+            ctx.beginPath()
+            ctx.arc(x, y, drawR + Math.max(3, Math.round(drawR * 0.32)), 0, Math.PI * 2)
+            ctx.lineWidth = Math.max(2, Math.round(drawR * 0.2))
+            ctx.strokeStyle = c
+            ctx.stroke()
+          }
+        }
+        const nodeColor = p.color && p.color.length > 0 ? p.color : this.store.getDefaultGraphNodeColor()
         ctx.fillStyle = nodeColor
         ctx.beginPath()
         ctx.arc(x, y, drawR, 0, Math.PI * 2)
         ctx.fill()
         if (selected) {
-          ctx.lineWidth = 2
-          ctx.strokeStyle = this.store.getColor('navix_text_primary')
+          ctx.beginPath()
+          ctx.arc(x, y, selectedR, 0, Math.PI * 2)
+          ctx.lineWidth = Math.max(3, Math.round(drawR * 0.35))
+          ctx.strokeStyle = this.store.getColor('navix_accent_highlight')
           ctx.stroke()
-
+        }
+        if (isStart || isEnd) {
+          const markColor = isStart ? this.store.getColor('navix_node_start') : this.store.getColor('navix_node_end')
+          ctx.beginPath()
+          ctx.arc(x, y, drawR + Math.max(4, Math.round(drawR * 0.35)), 0, Math.PI * 2)
+          ctx.lineWidth = Math.max(2, Math.round(drawR * 0.25))
+          ctx.strokeStyle = markColor
+          ctx.stroke()
+          ctx.font = `${Math.max(12, Math.round(drawR * 1.2))}px sans-serif`
+          ctx.fillStyle = markColor
+          ctx.textAlign = 'center'
+          ctx.textBaseline = 'middle'
+          ctx.fillText(isStart ? 'S' : 'E', x, y)
+          ctx.textAlign = 'start'
+          ctx.textBaseline = 'alphabetic'
+        }
+        if (selected) {
           const fontSize = Math.max(10, Math.round(drawR * 1.6))
           ctx.font = `${fontSize}px sans-serif`
           ctx.fillStyle = this.store.getColor('navix_text_primary')
@@ -388,6 +767,18 @@ export struct MainCanvas {
             ctx.fillText(nodeLabel, lx, ty + Math.max(12, Math.round(fontSize * 0.95)))
           }
         }
+      }
+    }
+
+    if (this.graphLinking && this.graphLinkHoverNodeId > 0) {
+      const n = this.store.getGraphNodeById(this.graphLinkHoverNodeId)
+      if (n) {
+        const x = n.position.col * cell
+        const y = n.position.row * cell
+        const label = n.label && n.label.length > 0 ? n.label : '无标签'
+        ctx.font = `12px sans-serif`
+        ctx.fillStyle = this.store.getColor('navix_text_primary')
+        ctx.fillText(label, x + 10, y + 16)
       }
     }
   }
@@ -553,7 +944,15 @@ export struct MainCanvas {
   }
 
   getLegendOverallStatus(): string {
-    if (!this.store.startPos || !this.store.endPos) {
+    if (this.store.currentMapType === MapType.GRID) {
+      if (!this.store.startPos || !this.store.endPos) {
+        return '未设置起点/终点'
+      }
+    } else if (this.store.currentMapType === MapType.GRAPH) {
+      if (this.store.graphStartNodeId <= 0 || this.store.graphEndNodeId <= 0) {
+        return '未设置起点/终点'
+      }
+    } else {
       return '未设置起点/终点'
     }
     if (this.store.compareResults.length === 0) {
@@ -568,7 +967,15 @@ export struct MainCanvas {
   }
 
   getLegendPathText(algo: AlgorithmSpec): string {
-    if (!this.store.startPos || !this.store.endPos) {
+    if (this.store.currentMapType === MapType.GRID) {
+      if (!this.store.startPos || !this.store.endPos) {
+        return '-'
+      }
+    } else if (this.store.currentMapType === MapType.GRAPH) {
+      if (this.store.graphStartNodeId <= 0 || this.store.graphEndNodeId <= 0) {
+        return '-'
+      }
+    } else {
       return '-'
     }
     const result = this.store.getCompareResult(algo.id)
@@ -581,11 +988,29 @@ export struct MainCanvas {
     if (!result.found) {
       return '无'
     }
+    if (this.store.currentMapType === MapType.GRAPH) {
+      if (!Number.isFinite(result.cost)) {
+        return '-'
+      }
+      const c = result.cost
+      if (Math.abs(c - Math.round(c)) < 1e-6) {
+        return `${Math.round(c)}`
+      }
+      return `${c.toFixed(2)}`
+    }
     return `${result.pathLength}`
   }
 
   getLegendExploredText(algo: AlgorithmSpec): string {
-    if (!this.store.startPos || !this.store.endPos) {
+    if (this.store.currentMapType === MapType.GRID) {
+      if (!this.store.startPos || !this.store.endPos) {
+        return '-'
+      }
+    } else if (this.store.currentMapType === MapType.GRAPH) {
+      if (this.store.graphStartNodeId <= 0 || this.store.graphEndNodeId <= 0) {
+        return '-'
+      }
+    } else {
       return '-'
     }
     const result = this.store.getCompareResult(algo.id)
@@ -596,7 +1021,15 @@ export struct MainCanvas {
   }
 
   getLegendTimeText(algo: AlgorithmSpec): string {
-    if (!this.store.startPos || !this.store.endPos) {
+    if (this.store.currentMapType === MapType.GRID) {
+      if (!this.store.startPos || !this.store.endPos) {
+        return '-'
+      }
+    } else if (this.store.currentMapType === MapType.GRAPH) {
+      if (this.store.graphStartNodeId <= 0 || this.store.graphEndNodeId <= 0) {
+        return '-'
+      }
+    } else {
       return '-'
     }
     const result = this.store.getCompareResult(algo.id)
@@ -630,7 +1063,7 @@ export struct MainCanvas {
             .fontColor(this.store.getColor('navix_text_secondary'))
             .layoutWeight(1)
 
-          Text('路径')
+          Text(this.store.currentMapType === MapType.GRAPH ? '代价' : '路径')
             .fontSize(10)
             .fontColor(this.store.getColor('navix_text_secondary'))
             .width(42)
@@ -775,6 +1208,305 @@ export struct MainCanvas {
     return { row: row, col: col }
   }
 
+  private pickGraphEdgeAtPoint(x: number, y: number): number {
+    if (this.store.currentMapType !== MapType.GRAPH) {
+      return -1
+    }
+    if (this.store.graphEdges.length === 0) {
+      return -1
+    }
+    const size = this.getScaledCellSize()
+    if (size <= 0) {
+      return -1
+    }
+    const offsetX = this.horizontalScroller.currentOffset().xOffset
+    const offsetY = this.verticalScroller.currentOffset().yOffset
+    const px = x + offsetX
+    const py = y + offsetY
+    const threshold = Math.max(8, Math.round(size * 0.22))
+    const thresh2 = threshold * threshold
+    let bestId = -1
+    let bestD2 = thresh2 + 1
+    for (let i = 0; i < this.store.graphEdges.length; i++) {
+      const e = this.store.graphEdges[i]
+      const s = this.store.getGraphNodeById(e.sourceId)
+      const t = this.store.getGraphNodeById(e.targetId)
+      if (!s || !t) {
+        continue
+      }
+      const pts = this.computeGraphEdgeEndpoints(s, t, size)
+      const dx = pts.x2 - pts.x1
+      const dy = pts.y2 - pts.y1
+      const len2 = dx * dx + dy * dy
+      let tt = 0
+      if (len2 > 1e-6) {
+        tt = ((px - pts.x1) * dx + (py - pts.y1) * dy) / len2
+        if (tt < 0) {
+          tt = 0
+        } else if (tt > 1) {
+          tt = 1
+        }
+      }
+      const cx = pts.x1 + dx * tt
+      const cy = pts.y1 + dy * tt
+      const ddx = px - cx
+      const ddy = py - cy
+      const d2 = ddx * ddx + ddy * ddy
+      if (d2 <= thresh2 && d2 < bestD2) {
+        bestD2 = d2
+        bestId = e.id
+      }
+    }
+    return bestId
+  }
+
+  private startGraphLinking(sourceId: number, x: number, y: number): void {
+    const offsetX = this.horizontalScroller.currentOffset().xOffset
+    const offsetY = this.verticalScroller.currentOffset().yOffset
+    this.graphLinking = true
+    this.graphLinkSourceId = sourceId
+    this.graphLinkPreviewX = x + offsetX
+    this.graphLinkPreviewY = y + offsetY
+    this.graphLinkHoverNodeId = -1
+  }
+
+  private updateGraphLinkPreview(x: number, y: number): void {
+    const offsetX = this.horizontalScroller.currentOffset().xOffset
+    const offsetY = this.verticalScroller.currentOffset().yOffset
+    this.graphLinkPreviewX = x + offsetX
+    this.graphLinkPreviewY = y + offsetY
+    const v = this.pickGraphVertexAtPoint(x, y)
+    if (!v) {
+      this.graphLinkHoverNodeId = -1
+      return
+    }
+    const node = this.store.getGraphNodeAt(v.row, v.col)
+    this.graphLinkHoverNodeId = node ? node.id : -1
+  }
+
+  private stopGraphLinking(): void {
+    this.graphLinking = false
+    this.graphLinkSourceId = -1
+    this.graphLinkHoverNodeId = -1
+  }
+
+  private withAlpha(color: string, alphaHex: string): string {
+    const hex = color.startsWith('#') ? color.slice(1) : color
+    if (hex.length === 6) {
+      return `#${alphaHex}${hex}`
+    }
+    return color
+  }
+
+  private getGraphPanTrackColor(): string {
+    const base = this.store.getColor('navix_border_color')
+    return this.withAlpha(base, this.store.theme === 'light' ? '55' : '66')
+  }
+
+  private getGraphPanThumbColor(): string {
+    const base = this.store.getColor('navix_text_secondary')
+    return this.withAlpha(base, this.store.theme === 'light' ? '88' : 'AA')
+  }
+
+  private getGraphPanBarSize(): number {
+    return 16
+  }
+
+  private getGraphPanThumbLong(): number {
+    return 64
+  }
+
+  private getGraphPanMaxSteps(): number {
+    return 60
+  }
+
+  private getGraphPanVTrackLen(): number {
+    return Math.max(1, this.canvasHeight - this.getGraphPanBarSize())
+  }
+
+  private getGraphPanHTrackLen(): number {
+    return Math.max(1, this.canvasWidth - this.getGraphPanBarSize())
+  }
+
+  private getGraphPanVRange(): number {
+    return Math.max(1, this.getGraphPanVTrackLen() - this.getGraphPanThumbLong())
+  }
+
+  private getGraphPanHRange(): number {
+    return Math.max(1, this.getGraphPanHTrackLen() - this.getGraphPanThumbLong())
+  }
+
+  private getGraphPanVPos(): number {
+    const max = this.getGraphPanMaxSteps()
+    return Math.round((this.graphPanVValue + max) / (max * 2) * this.getGraphPanVRange())
+  }
+
+  private getGraphPanHPos(): number {
+    const max = this.getGraphPanMaxSteps()
+    return Math.round((this.graphPanHValue + max) / (max * 2) * this.getGraphPanHRange())
+  }
+
+  private cancelGraphPanResetH(): void {
+    if (this.graphPanResetHId >= 0) {
+      clearTimeout(this.graphPanResetHId)
+      this.graphPanResetHId = -1
+    }
+  }
+
+  private cancelGraphPanResetV(): void {
+    if (this.graphPanResetVId >= 0) {
+      clearTimeout(this.graphPanResetVId)
+      this.graphPanResetVId = -1
+    }
+  }
+
+  private tickGraphPanResetH(startVal: number, startMs: number, durationMs: number): void {
+    const t = (Date.now() - startMs) / durationMs
+    if (t >= 1) {
+      this.graphPanHValue = 0
+      this.graphPanResetHId = -1
+      return
+    }
+    const eased = 1 - Math.pow(1 - t, 3)
+    const next = Math.round(startVal * (1 - eased))
+    this.graphPanHValue = next
+    if (next === 0) {
+      this.graphPanResetHId = -1
+      return
+    }
+    this.graphPanResetHId = setTimeout(() => {
+      this.tickGraphPanResetH(startVal, startMs, durationMs)
+    }, 16)
+  }
+
+  private tickGraphPanResetV(startVal: number, startMs: number, durationMs: number): void {
+    const t = (Date.now() - startMs) / durationMs
+    if (t >= 1) {
+      this.graphPanVValue = 0
+      this.graphPanResetVId = -1
+      return
+    }
+    const eased = 1 - Math.pow(1 - t, 3)
+    const next = Math.round(startVal * (1 - eased))
+    this.graphPanVValue = next
+    if (next === 0) {
+      this.graphPanResetVId = -1
+      return
+    }
+    this.graphPanResetVId = setTimeout(() => {
+      this.tickGraphPanResetV(startVal, startMs, durationMs)
+    }, 16)
+  }
+
+  private startGraphPanResetH(): void {
+    this.cancelGraphPanResetH()
+    const startVal = this.graphPanHValue
+    if (startVal === 0) {
+      return
+    }
+    this.tickGraphPanResetH(startVal, Date.now(), 320)
+  }
+
+  private startGraphPanResetV(): void {
+    this.cancelGraphPanResetV()
+    const startVal = this.graphPanVValue
+    if (startVal === 0) {
+      return
+    }
+    this.tickGraphPanResetV(startVal, Date.now(), 320)
+  }
+
+  @Builder
+  GraphPanBars() {
+    if (this.store.currentMapType === MapType.GRAPH) {
+      Stack() {
+        Column()
+          .width(this.getGraphPanBarSize())
+          .height(this.getGraphPanVTrackLen())
+          .backgroundColor(this.getGraphPanTrackColor())
+          .borderRadius(Math.round(this.getGraphPanBarSize() / 2))
+          .border({ width: 1, color: this.getGraphPanTrackColor() })
+
+        Column()
+          .width(this.getGraphPanBarSize())
+          .height(this.getGraphPanThumbLong())
+          .backgroundColor(this.getGraphPanThumbColor())
+          .borderRadius(Math.round(this.getGraphPanBarSize() / 2))
+          .position({ x: 0, y: this.getGraphPanVPos() })
+          .gesture(
+            PanGesture({ direction: PanDirection.Vertical, distance: 1 })
+              .onActionStart((_event?: GestureEvent) => {
+                this.cancelGraphPanResetV()
+                this.graphPanVStartPos = this.getGraphPanVPos()
+              })
+              .onActionUpdate((event?: GestureEvent) => {
+                if (!event) {
+                  return
+                }
+                const rangeV = this.getGraphPanVRange()
+                const maxSteps = this.getGraphPanMaxSteps()
+                const nextPos = Math.max(0, Math.min(rangeV, this.graphPanVStartPos + event.offsetY))
+                const nextVal = Math.round(nextPos / rangeV * (maxSteps * 2) - maxSteps)
+                const delta = nextVal - this.graphPanVValue
+                if (delta !== 0) {
+                  this.graphPanVValue = nextVal
+                  this.store.shiftGraphNodes(-delta, 0)
+                }
+              })
+              .onActionEnd((_event?: GestureEvent) => {
+                this.startGraphPanResetV()
+              })
+          )
+      }
+      .width(this.getGraphPanBarSize())
+      .height(this.getGraphPanVTrackLen())
+      .position({ right: 0 })
+
+      Stack() {
+        Row()
+          .width(this.getGraphPanHTrackLen())
+          .height(this.getGraphPanBarSize())
+          .backgroundColor(this.getGraphPanTrackColor())
+          .borderRadius(Math.round(this.getGraphPanBarSize() / 2))
+          .border({ width: 1, color: this.getGraphPanTrackColor() })
+
+        Row()
+          .width(this.getGraphPanThumbLong())
+          .height(this.getGraphPanBarSize())
+          .backgroundColor(this.getGraphPanThumbColor())
+          .borderRadius(Math.round(this.getGraphPanBarSize() / 2))
+          .position({ x: this.getGraphPanHPos(), y: 0 })
+          .gesture(
+            PanGesture({ direction: PanDirection.Horizontal, distance: 1 })
+              .onActionStart((_event?: GestureEvent) => {
+                this.cancelGraphPanResetH()
+                this.graphPanHStartPos = this.getGraphPanHPos()
+              })
+              .onActionUpdate((event?: GestureEvent) => {
+                if (!event) {
+                  return
+                }
+                const rangeH = this.getGraphPanHRange()
+                const maxSteps = this.getGraphPanMaxSteps()
+                const nextPos = Math.max(0, Math.min(rangeH, this.graphPanHStartPos + event.offsetX))
+                const nextVal = Math.round(nextPos / rangeH * (maxSteps * 2) - maxSteps)
+                const delta = nextVal - this.graphPanHValue
+                if (delta !== 0) {
+                  this.graphPanHValue = nextVal
+                  this.store.shiftGraphNodes(0, -delta)
+                }
+              })
+              .onActionEnd((_event?: GestureEvent) => {
+                this.startGraphPanResetH()
+              })
+          )
+      }
+      .width(this.getGraphPanHTrackLen())
+      .height(this.getGraphPanBarSize())
+      .position({ bottom: 0 })
+    }
+  }
+
   getMinimapColor(type: NodeType): string {
     if (this.store.theme === 'light') {
       switch (type) {
@@ -812,49 +1544,147 @@ export struct MainCanvas {
     }
   }
 
+  private getMinimapViewportSize(): MinimapViewportSize {
+    const bar = this.store.currentMapType === MapType.GRAPH ? this.getGraphPanBarSize() : SCROLL_BAR_SIZE
+    const vw = this.canvasWidth > 0 ? Math.max(1, this.canvasWidth - bar) : 1
+    const vh = this.canvasHeight > 0 ? Math.max(1, this.canvasHeight - bar) : 1
+    const res: MinimapViewportSize = { vw: vw, vh: vh }
+    return res
+  }
+
+  private getGraphMinimapBounds(): GraphMinimapBounds {
+    if (this.store.graphNodes.length === 0) {
+      const res: GraphMinimapBounds = { minRow: 0, minCol: 0, maxRow: this.store.graphVisualRows, maxCol: this.store.graphVisualCols }
+      return res
+    }
+    let minRow = this.store.graphNodes[0].position.row
+    let maxRow = minRow
+    let minCol = this.store.graphNodes[0].position.col
+    let maxCol = minCol
+    for (let i = 1; i < this.store.graphNodes.length; i++) {
+      const p = this.store.graphNodes[i].position
+      if (p.row < minRow) {
+        minRow = p.row
+      }
+      if (p.row > maxRow) {
+        maxRow = p.row
+      }
+      if (p.col < minCol) {
+        minCol = p.col
+      }
+      if (p.col > maxCol) {
+        maxCol = p.col
+      }
+    }
+    const pad = 2
+    minRow = minRow - pad
+    minCol = minCol - pad
+    maxRow = maxRow + pad
+    maxCol = maxCol + pad
+
+    const size = this.getScaledCellSize()
+    const vp = this.getMinimapViewportSize()
+    const reqRows = Math.max(1, Math.ceil(vp.vh / Math.max(1, size)))
+    const reqCols = Math.max(1, Math.ceil(vp.vw / Math.max(1, size)))
+    const curRows = Math.max(1, maxRow - minRow + 1)
+    const curCols = Math.max(1, maxCol - minCol + 1)
+    if (curRows < reqRows) {
+      maxRow = maxRow + (reqRows - curRows)
+    }
+    if (curCols < reqCols) {
+      maxCol = maxCol + (reqCols - curCols)
+    }
+
+    const res: GraphMinimapBounds = { minRow: minRow, minCol: minCol, maxRow: maxRow, maxCol: maxCol }
+    return res
+  }
+
   getMinimapViewRect(): MinimapViewRect {
     const size = this.getScaledCellSize()
-    const cols = this.store.currentMapType === MapType.GRAPH ? this.store.graphVisualCols : this.store.mapData.cols
-    const rows = this.store.currentMapType === MapType.GRAPH ? this.store.graphVisualRows : this.store.mapData.rows
-    const contentW = cols * size + SCROLL_BAR_SIZE
-    const contentH = rows * size + SCROLL_BAR_SIZE
-    const vw = this.canvasWidth > 0 ? Math.max(1, this.canvasWidth - SCROLL_BAR_SIZE) : 1
-    const vh = this.canvasHeight > 0 ? Math.max(1, this.canvasHeight - SCROLL_BAR_SIZE) : 1
+    const vp = this.getMinimapViewportSize()
+    let contentW = 1
+    let contentH = 1
+    let originX = 0
+    let originY = 0
+    if (this.store.currentMapType === MapType.GRAPH) {
+      const b = this.getGraphMinimapBounds()
+      const padPx = 10
+      originX = b.minCol * size - padPx / 2
+      originY = b.minRow * size - padPx / 2
+      contentW = Math.max(1, (b.maxCol - b.minCol + 1) * size + padPx)
+      contentH = Math.max(1, (b.maxRow - b.minRow + 1) * size + padPx)
+    } else {
+      contentW = Math.max(1, this.store.mapData.cols * size + 10)
+      contentH = Math.max(1, this.store.mapData.rows * size + 10)
+    }
 
-    const w = Math.max(2, Math.min(MINIMAP_SIZE, Math.round(vw / contentW * MINIMAP_SIZE)))
-    const h = Math.max(2, Math.min(MINIMAP_SIZE, Math.round(vh / contentH * MINIMAP_SIZE)))
-    const x = Math.max(0, Math.min(MINIMAP_SIZE - w, Math.round(this.scrollX / contentW * MINIMAP_SIZE)))
-    const y = Math.max(0, Math.min(MINIMAP_SIZE - h, Math.round(this.scrollY / contentH * MINIMAP_SIZE)))
+    const w = Math.max(2, Math.min(MINIMAP_SIZE, Math.round(vp.vw / contentW * MINIMAP_SIZE)))
+    const h = Math.max(2, Math.min(MINIMAP_SIZE, Math.round(vp.vh / contentH * MINIMAP_SIZE)))
+
+    const centerX = (this.store.currentMapType === MapType.GRAPH ? 0 : this.scrollX) + vp.vw / 2
+    const centerY = (this.store.currentMapType === MapType.GRAPH ? 0 : this.scrollY) + vp.vh / 2
+    const cx = Math.round(((centerX - originX) / contentW) * MINIMAP_SIZE)
+    const cy = Math.round(((centerY - originY) / contentH) * MINIMAP_SIZE)
+
+    const x = Math.max(0, Math.min(MINIMAP_SIZE - w, cx - Math.round(w / 2)))
+    const y = Math.max(0, Math.min(MINIMAP_SIZE - h, cy - Math.round(h / 2)))
     return { x: x, y: y, w: w, h: h }
   }
 
   getMinimapCellColorAt(r: number, c: number): string {
     if (this.store.currentMapType === MapType.GRAPH) {
-      const rr = Math.floor(r / MINIMAP_CELLS * (this.store.graphVisualRows + 1))
-      const cc = Math.floor(c / MINIMAP_CELLS * (this.store.graphVisualCols + 1))
+      const b = this.getGraphMinimapBounds()
+      const spanR = Math.max(1, b.maxRow - b.minRow + 1)
+      const spanC = Math.max(1, b.maxCol - b.minCol + 1)
+      const rr = b.minRow + Math.floor(r / MINIMAP_CELLS * spanR)
+      const cc = b.minCol + Math.floor(c / MINIMAP_CELLS * spanC)
       if (this.store.hasGraphNode(rr, cc)) {
         return this.store.getColor('navix_accent_highlight')
       }
       return this.getMinimapColor(NodeType.EMPTY)
     }
-    const rr = Math.floor(r / MINIMAP_CELLS * this.store.mapData.rows)
-    const cc = Math.floor(c / MINIMAP_CELLS * this.store.mapData.cols)
+    const rr = Math.min(this.store.mapData.rows - 1, Math.floor(r / MINIMAP_CELLS * this.store.mapData.rows))
+    const cc = Math.min(this.store.mapData.cols - 1, Math.floor(c / MINIMAP_CELLS * this.store.mapData.cols))
     return this.getMinimapColor(this.store.mapData.grid[rr][cc])
   }
 
   jumpToMinimapPoint(x: number, y: number): void {
     const size = this.getScaledCellSize()
-    const cols = this.store.currentMapType === MapType.GRAPH ? this.store.graphVisualCols : this.store.mapData.cols
-    const rows = this.store.currentMapType === MapType.GRAPH ? this.store.graphVisualRows : this.store.mapData.rows
-    const contentW = cols * size + SCROLL_BAR_SIZE
-    const contentH = rows * size + SCROLL_BAR_SIZE
-    const vw = this.canvasWidth > 0 ? Math.max(1, this.canvasWidth - SCROLL_BAR_SIZE) : 1
-    const vh = this.canvasHeight > 0 ? Math.max(1, this.canvasHeight - SCROLL_BAR_SIZE) : 1
-    const maxX = Math.max(0, contentW - vw)
-    const maxY = Math.max(0, contentH - vh)
+    const vp = this.getMinimapViewportSize()
+    let contentW = 1
+    let contentH = 1
+    let originX = 0
+    let originY = 0
+    if (this.store.currentMapType === MapType.GRAPH) {
+      const b = this.getGraphMinimapBounds()
+      const padPx = 10
+      originX = b.minCol * size - padPx / 2
+      originY = b.minRow * size - padPx / 2
+      contentW = Math.max(1, (b.maxCol - b.minCol + 1) * size + padPx)
+      contentH = Math.max(1, (b.maxRow - b.minRow + 1) * size + padPx)
+    } else {
+      contentW = Math.max(1, this.store.mapData.cols * size + 10)
+      contentH = Math.max(1, this.store.mapData.rows * size + 10)
+    }
 
-    const targetX = Math.max(0, Math.min(maxX, x / MINIMAP_SIZE * contentW - vw / 2))
-    const targetY = Math.max(0, Math.min(maxY, y / MINIMAP_SIZE * contentH - vh / 2))
+    const desiredCenterX = originX + (x / MINIMAP_SIZE) * contentW
+    const desiredCenterY = originY + (y / MINIMAP_SIZE) * contentH
+
+    if (this.store.currentMapType === MapType.GRAPH) {
+      const currentCenterX = vp.vw / 2
+      const currentCenterY = vp.vh / 2
+      const deltaCol = Math.round((desiredCenterX - currentCenterX) / size)
+      const deltaRow = Math.round((desiredCenterY - currentCenterY) / size)
+      if (deltaRow !== 0 || deltaCol !== 0) {
+        this.store.shiftGraphNodes(-deltaRow, -deltaCol)
+      }
+      return
+    }
+
+    const maxX = Math.max(0, contentW - vp.vw)
+    const maxY = Math.max(0, contentH - vp.vh)
+    const targetX = Math.max(0, Math.min(maxX, desiredCenterX - vp.vw / 2))
+    const targetY = Math.max(0, Math.min(maxY, desiredCenterY - vp.vh / 2))
 
     this.horizontalScroller.scrollTo({ xOffset: targetX, yOffset: 0, animation: false })
     this.verticalScroller.scrollTo({ xOffset: 0, yOffset: targetY, animation: false })
@@ -1063,10 +1893,50 @@ export struct MainCanvas {
                 && this.store.currentMapType === MapType.GRAPH
                 && this.store.currentTool === ToolType.GRAPH_EDIT
                 && this.algorithm === null
-              if (!editGrid && !editGraph && !graphSelect && !graphEdit) {
+              const graphPath = this.store.viewMode === 'edit'
+                && this.store.currentMapType === MapType.GRAPH
+                && this.store.currentTool === ToolType.GRAPH_PATH
+                && this.algorithm === null
+              if (!editGrid && !editGraph && !graphSelect && !graphEdit && !graphPath) {
                 return
               }
               if (event.type === TouchType.Down) {
+                if ((graphSelect || graphPath) && this.graphLinking && this.graphLinkSourceId > 0) {
+                  const v = this.pickGraphVertexAtPoint(t.x, t.y)
+                  if (!v) {
+                    this.stopGraphLinking()
+                    return
+                  }
+                  const node = this.store.getGraphNodeAt(v.row, v.col)
+                  if (!node) {
+                    this.stopGraphLinking()
+                    return
+                  }
+                  if (node.id !== this.graphLinkSourceId) {
+                    this.store.addGraphEdge(this.graphLinkSourceId, node.id)
+                    this.store.selectGraphNodeAt(v.row, v.col)
+                  }
+                  this.stopGraphLinking()
+                  return
+                }
+
+                if (graphPath) {
+                  const v = this.pickGraphVertexAtPoint(t.x, t.y)
+                  if (!v) {
+                    this.stopGraphLinking()
+                    return
+                  }
+                  const node = this.store.getGraphNodeAt(v.row, v.col)
+                  if (!node) {
+                    this.stopGraphLinking()
+                    this.store.clearGraphSelection()
+                    return
+                  }
+                  this.store.selectGraphNodeAt(v.row, v.col)
+                  this.startGraphLinking(node.id, t.x, t.y)
+                  return
+                }
+
                 if (graphSelect || graphEdit) {
                   const v = this.pickGraphVertexAtPoint(t.x, t.y)
                   if (!v) {
@@ -1076,6 +1946,7 @@ export struct MainCanvas {
                   if (!node) {
                     this.store.clearGraphSelection()
                     this.store.closeGraphEditMenu()
+                    this.stopGraphLinking()
                     this.graphDragCandidate = false
                     this.graphDragNodeId = -1
                     this.graphDragMoved = false
@@ -1092,6 +1963,13 @@ export struct MainCanvas {
                   this.graphToggleOnUp = sameSelected
                   return
                 }
+                if (editGraph && this.store.currentTool === ToolType.GRAPH_ERASER) {
+                  const edgeId = this.pickGraphEdgeAtPoint(t.x, t.y)
+                  if (edgeId > 0) {
+                    this.store.removeGraphEdgeById(edgeId)
+                    return
+                  }
+                }
                 this.painting = true
                 this.lastPaintKey = ''
                 if (editGrid) {
@@ -1102,6 +1980,10 @@ export struct MainCanvas {
                 return
               }
               if (event.type === TouchType.Move) {
+                if ((graphSelect || graphPath) && this.graphLinking) {
+                  this.updateGraphLinkPreview(t.x, t.y)
+                  return
+                }
                 if (graphSelect || graphEdit) {
                   if (!this.graphDragCandidate || this.graphDragNodeId <= 0) {
                     return
@@ -1136,7 +2018,7 @@ export struct MainCanvas {
                 if (graphSelect || graphEdit) {
                   if (this.graphDragCandidate && !this.graphDragMoved && this.graphToggleOnUp && this.graphDragNodeId > 0) {
                     if (graphSelect) {
-                      this.store.toggleGraphSelectedLabel()
+                      this.startGraphLinking(this.graphDragNodeId, t.x, t.y)
                     } else {
                       this.store.openGraphEditMenu()
                     }
@@ -1153,29 +2035,33 @@ export struct MainCanvas {
               }
             })
           }
-          .scrollable((this.painting || this.graphDragging) ? ScrollDirection.None : ScrollDirection.Vertical)
+          .scrollable((this.store.currentMapType === MapType.GRAPH || this.painting || this.graphDragging || this.graphLinking) ? ScrollDirection.None : ScrollDirection.Vertical)
           .scrollBar(BarState.Off)
           .edgeEffect(EdgeEffect.None)
           .onDidScroll(() => {
             this.scrollY = this.verticalScroller.currentOffset().yOffset
           })
         }
-        .scrollable((this.painting || this.graphDragging) ? ScrollDirection.None : ScrollDirection.Horizontal)
+        .scrollable((this.store.currentMapType === MapType.GRAPH || this.painting || this.graphDragging || this.graphLinking) ? ScrollDirection.None : ScrollDirection.Horizontal)
         .scrollBar(BarState.Off)
         .edgeEffect(EdgeEffect.None)
         .onDidScroll(() => {
           this.scrollX = this.horizontalScroller.currentOffset().xOffset
         })
 
-        ScrollBar({ scroller: this.verticalScroller, direction: ScrollBarDirection.Vertical, state: BarState.On })
-          .width(10)
-          .height('100%')
-          .position({ right: 0 })
+        if (this.store.currentMapType !== MapType.GRAPH) {
+          ScrollBar({ scroller: this.verticalScroller, direction: ScrollBarDirection.Vertical, state: BarState.On })
+            .width(10)
+            .height('100%')
+            .position({ right: 0 })
 
-        ScrollBar({ scroller: this.horizontalScroller, direction: ScrollBarDirection.Horizontal, state: BarState.On })
-          .width('100%')
-          .height(10)
-          .position({ bottom: 0 })
+          ScrollBar({ scroller: this.horizontalScroller, direction: ScrollBarDirection.Horizontal, state: BarState.On })
+            .width('100%')
+            .height(10)
+            .position({ bottom: 0 })
+        } else {
+          this.GraphPanBars()
+        }
 
         this.LegendOverlay()
 

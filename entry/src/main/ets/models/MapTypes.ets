@@ -12,6 +12,18 @@ export interface GraphNode {
   isSelected: boolean
 }
 
+export interface GraphEdge {
+  id: number
+  label: string
+  sourceId: number
+  targetId: number
+  sourcePort: string
+  targetPort: string
+  color: string
+  size: number
+  weight: number
+}
+
 export enum NodeType {
   EMPTY = 0,
   START = 1,
@@ -52,7 +64,8 @@ export enum ToolType {
   GRAPH_NODE = 8,
   GRAPH_ERASER = 9,
   GRAPH_GENERATE = 10,
-  GRAPH_EDIT = 11
+  GRAPH_EDIT = 11,
+  GRAPH_PATH = 12
 }
 
 export enum AlgorithmType {
@@ -99,6 +112,8 @@ export interface NavixParams {
   showGridLines: boolean
   graphNodeRadius: number
   graphNodeColor: string
+  graphEdgeColor: string
+  graphEdgeDirection: 'directed' | 'bidirectional'
   theme: 'light' | 'dark'
   heuristicType: HeuristicType
   allowDiagonal: boolean

@@ -116,10 +116,13 @@ export struct TitleBarMenuOverlay {
         .margin({ left: 10, right: 10, top: 4, bottom: 4 })
       if (this.store.currentMapType === MapType.GRAPH) {
         this.MenuAction('选择', this.store.currentTool === ToolType.SELECT, 'tools-graph-select', () => this.store.setTool(ToolType.SELECT))
+        this.MenuAction('起点', this.store.currentTool === ToolType.START, 'tools-graph-start', () => this.store.setTool(ToolType.START))
+        this.MenuAction('终点', this.store.currentTool === ToolType.END, 'tools-graph-end', () => this.store.setTool(ToolType.END))
+        this.MenuAction('路径', this.store.currentTool === ToolType.GRAPH_PATH, 'tools-graph-path', () => this.store.setTool(ToolType.GRAPH_PATH))
         this.MenuAction('编辑', this.store.currentTool === ToolType.GRAPH_EDIT, 'tools-graph-edit', () => this.store.setTool(ToolType.GRAPH_EDIT))
         this.MenuAction('节点', this.store.currentTool === ToolType.GRAPH_NODE, 'tools-graph-node', () => this.store.setTool(ToolType.GRAPH_NODE))
         this.MenuAction('删除', this.store.currentTool === ToolType.GRAPH_ERASER, 'tools-graph-eraser', () => this.store.setTool(ToolType.GRAPH_ERASER))
-        this.MenuAction('生成节点', false, 'tools-graph-generate', () => this.store.generateGraphNodes())
+        this.MenuAction('矩阵生成', false, 'tools-graph-generate', () => this.store.openGraphMatrixDialog())
       } else {
         this.MenuAction('选择', this.store.currentTool === ToolType.SELECT, 'tools-select', () => this.store.setTool(ToolType.SELECT))
         this.MenuAction('起点', this.store.currentTool === ToolType.START, 'tools-start', () => this.store.setTool(ToolType.START))

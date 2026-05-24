@@ -88,6 +88,12 @@ export struct StatusBar {
           Text(`节点数: ${this.store.graphNodes.length}`)
             .fontSize(12)
             .fontColor(this.store.getColor('navix_text_secondary'))
+          Text(' | ')
+            .fontSize(12)
+            .fontColor(this.store.getColor('navix_text_secondary'))
+          Text(`路径数: ${this.store.graphEdges.length}`)
+            .fontSize(12)
+            .fontColor(this.store.getColor('navix_text_secondary'))
         }
       }
       .layoutWeight(1)

@@ -1,6 +1,7 @@
 import {
   GridPos,
   GraphNode,
+  GraphEdge,
   NodeType,
   MapData,
   LeftPanelState,
@@ -25,6 +26,7 @@ import { DStarLitePathfinder, DStarLitePlanner } from '../algorithms/DStarLite'
 import { ThetaStarPathfinder } from '../algorithms/ThetaStar'
 import { RRTPathfinder } from '../algorithms/RRT'
 import { PRMPathfinder } from '../algorithms/PRM'
+import { GraphAStarPathfinder, GraphBFSPathfinder, GraphDFSPathfinder, GraphDijkstraPathfinder, GraphGreedyBFSPathfinder, GraphSearchResult } from '../algorithms/GraphSearch'
 
 export class AlgorithmCompareResult {
   algoId: string
@@ -37,8 +39,10 @@ export class AlgorithmCompareResult {
   exploredMask: boolean[]
   pathMask: boolean[]
   pathIds: number[]
+  graphExploredIds: number[]
+  graphPathIds: number[]
 
-  constructor(algoId: string, implemented: boolean, found: boolean, cost: number, exploredCount: number, pathLength: number, elapsedMs: number, exploredMask: boolean[], pathMask: boolean[], pathIds: number[]) {
+  constructor(algoId: string, implemented: boolean, found: boolean, cost: number, exploredCount: number, pathLength: number, elapsedMs: number, exploredMask: boolean[], pathMask: boolean[], pathIds: number[], graphExploredIds: number[], graphPathIds: number[]) {
     this.algoId = algoId
     this.implemented = implemented
     this.found = found
@@ -49,6 +53,8 @@ export class AlgorithmCompareResult {
     this.exploredMask = exploredMask
     this.pathMask = pathMask
     this.pathIds = pathIds
+    this.graphExploredIds = graphExploredIds
+    this.graphPathIds = graphPathIds
   }
 }
 
@@ -58,6 +64,7 @@ export class NavixStore {
   @Trace currentAlgorithm: AlgorithmType | null = null
   @Trace selectedAlgorithms: AlgorithmSpec[] = []
   @Trace compareResults: AlgorithmCompareResult[] = []
+  @Trace compareVersion: number = 0
   @Trace currentMapType: MapType = MapType.GRID
 
   @Trace leftPanelState: LeftPanelState = LeftPanelState.COLLAPSED
@@ -66,8 +73,16 @@ export class NavixStore {
   @Trace mapData: MapData = this.createEmptyMap(20, 20)
   @Trace mapVersion: number = 0
   @Trace graphNodes: GraphNode[] = []
+  @Trace graphEdges: GraphEdge[] = []
   @Trace graphSelectedNodeId: number = -1
+  @Trace graphStartNodeId: number = -1
+  @Trace graphEndNodeId: number = -1
+  @Trace graphMatrixDialogOpen: boolean = false
+  @Trace graphMatrixN: number = 4
+  @Trace graphMatrixCells: string[] = new Array<string>(16).fill('0')
+  @Trace graphMatrixLayout: 'grid' | 'circle' | 'scatter' = 'grid'
   @Trace graphNextNodeId: number = 1
+  @Trace graphNextEdgeId: number = 1
   @Trace graphSelectedShowLabel: boolean = false
   @Trace graphEditMenuOpen: boolean = false
   @Trace graphEditDialogOpen: boolean = false
@@ -93,6 +108,8 @@ export class NavixStore {
     showGridLines: true,
     graphNodeRadius: 6,
     graphNodeColor: '',
+    graphEdgeColor: '',
+    graphEdgeDirection: 'directed',
     theme: 'light',
     heuristicType: 'manhattan',
     allowDiagonal: false,
@@ -350,6 +367,7 @@ export class NavixStore {
       }
       this.selectedAlgorithms = next
       this.compareResults = []
+      this.compareVersion = this.compareVersion + 1
       return
     }
     if (prev.length >= 3) {
@@ -363,6 +381,7 @@ export class NavixStore {
     next.push(spec)
     this.selectedAlgorithms = next
     this.compareResults = []
+    this.compareVersion = this.compareVersion + 1
   }
 
   getCompareResult(algoId: string): AlgorithmCompareResult | null {
@@ -484,113 +503,153 @@ export class NavixStore {
   }
 
   runCompare(): void {
-    if (this.currentMapType !== MapType.GRID) {
-      this.statusText = '当前仅支持栅格图对比'
-      return
-    }
     if (this.selectedAlgorithms.length === 0) {
       this.statusText = '请选择算法'
       return
     }
-    if (!this.startPos || !this.endPos) {
-      this.statusText = '请先设置起点与终点'
+    if (this.currentMapType === MapType.GRID) {
+      if (!this.startPos || !this.endPos) {
+        this.statusText = '请先设置起点与终点'
+        return
+      }
+      const map = new GridMapFromMapData(this.mapData)
+      const n = this.mapData.rows * this.mapData.cols
+      const results: AlgorithmCompareResult[] = []
+      for (let i = 0; i < this.selectedAlgorithms.length; i++) {
+        const spec = this.selectedAlgorithms[i]
+        let res: PathfindingResult | null = null
+        let elapsedMs: number = 0
+        const heuristicType = spec.type === AlgorithmType.ASTAR && spec.heuristicType ? spec.heuristicType : this.params.heuristicType
+        const heuristicWeight = spec.type === AlgorithmType.IDA_STAR && spec.weight !== undefined ? spec.weight : (spec.type === AlgorithmType.DSTAR_LITE ? 1.0 : this.params.heuristicWeight)
+        const opts: PathfindingOptions = {
+          allowDiagonal: this.params.allowDiagonal,
+          heuristicType: heuristicType,
+          heuristicWeight: heuristicWeight
+        }
+        if (spec.type === AlgorithmType.ASTAR) {
+          const t0 = Date.now()
+          res = new AStarPathfinder().findPath(map, this.startPos, this.endPos, opts)
+          elapsedMs = Date.now() - t0
+        } else if (spec.type === AlgorithmType.DIJKSTRA) {
+          const t0 = Date.now()
+          res = new DijkstraPathfinder().findPath(map, this.startPos, this.endPos, opts)
+          elapsedMs = Date.now() - t0
+        } else if (spec.type === AlgorithmType.DSTAR_LITE) {
+          const t0 = Date.now()
+          res = new DStarLitePathfinder().findPath(map, this.startPos, this.endPos, opts)
+          elapsedMs = Date.now() - t0
+        } else if (spec.type === AlgorithmType.THETA_STAR) {
+          const t0 = Date.now()
+          res = new ThetaStarPathfinder().findPath(map, this.startPos, this.endPos, opts)
+          elapsedMs = Date.now() - t0
+        } else if (spec.type === AlgorithmType.RRT) {
+          const t0 = Date.now()
+          res = new RRTPathfinder().findPath(map, this.startPos, this.endPos, opts)
+          elapsedMs = Date.now() - t0
+        } else if (spec.type === AlgorithmType.PRM) {
+          const t0 = Date.now()
+          res = new PRMPathfinder().findPath(map, this.startPos, this.endPos, opts)
+          elapsedMs = Date.now() - t0
+        } else if (spec.type === AlgorithmType.BFS) {
+          const t0 = Date.now()
+          res = new BFSPathfinder().findPath(map, this.startPos, this.endPos, opts)
+          elapsedMs = Date.now() - t0
+        } else if (spec.type === AlgorithmType.DFS) {
+          const t0 = Date.now()
+          res = new DFSPathfinder().findPath(map, this.startPos, this.endPos, opts)
+          elapsedMs = Date.now() - t0
+        } else if (spec.type === AlgorithmType.GREEDY_BFS) {
+          const t0 = Date.now()
+          res = new GreedyBFSPathfinder().findPath(map, this.startPos, this.endPos, opts)
+          elapsedMs = Date.now() - t0
+        } else if (spec.type === AlgorithmType.IDA_STAR) {
+          const t0 = Date.now()
+          res = new IDAStarPathfinder().findPath(map, this.startPos, this.endPos, opts)
+          elapsedMs = Date.now() - t0
+        } else {
+          results.push(new AlgorithmCompareResult(spec.id, false, false, 0, 0, 0, 0, new Array<boolean>(n).fill(false), new Array<boolean>(n).fill(false), [], [], []))
+          continue
+        }
+        const exploredMask: boolean[] = new Array<boolean>(n).fill(false)
+        const pathMask: boolean[] = new Array<boolean>(n).fill(false)
+        for (let k = 0; k < res.explored.length; k++) {
+          const p = res.explored[k]
+          const id = p.row * this.mapData.cols + p.col
+          if (id >= 0 && id < n) {
+            exploredMask[id] = true
+          }
+        }
+        for (let k = 0; k < res.path.length; k++) {
+          const p = res.path[k]
+          const id = p.row * this.mapData.cols + p.col
+          if (id >= 0 && id < n) {
+            pathMask[id] = true
+          }
+        }
+        const pathIds: number[] = []
+        for (let k = 0; k < res.path.length; k++) {
+          const p = res.path[k]
+          const id = p.row * this.mapData.cols + p.col
+          if (id >= 0 && id < n) {
+            pathIds.push(id)
+          }
+        }
+        results.push(new AlgorithmCompareResult(spec.id, true, res.found, res.cost, res.explored.length, res.path.length, elapsedMs, exploredMask, pathMask, pathIds, [], []))
+      }
+      this.compareResults = results
+      this.compareVersion = this.compareVersion + 1
+      this.statusText = '对比完成'
       return
     }
-
-    const map = new GridMapFromMapData(this.mapData)
-
-    const n = this.mapData.rows * this.mapData.cols
-    const results: AlgorithmCompareResult[] = []
-
-    for (let i = 0; i < this.selectedAlgorithms.length; i++) {
-      const spec = this.selectedAlgorithms[i]
-      let res: PathfindingResult | null = null
-      let elapsedMs: number = 0
-      const heuristicType = spec.type === AlgorithmType.ASTAR && spec.heuristicType ? spec.heuristicType : this.params.heuristicType
-      const heuristicWeight = spec.type === AlgorithmType.IDA_STAR && spec.weight !== undefined ? spec.weight : (spec.type === AlgorithmType.DSTAR_LITE ? 1.0 : this.params.heuristicWeight)
-      const opts: PathfindingOptions = {
-        allowDiagonal: this.params.allowDiagonal,
-        heuristicType: heuristicType,
-        heuristicWeight: heuristicWeight
+    if (this.currentMapType === MapType.GRAPH) {
+      if (this.graphStartNodeId <= 0 || this.graphEndNodeId <= 0) {
+        this.statusText = '请先设置起点与终点'
+        return
       }
-
-      if (spec.type === AlgorithmType.ASTAR) {
-        const t0 = Date.now()
-        res = new AStarPathfinder().findPath(map, this.startPos, this.endPos, opts)
-        elapsedMs = Date.now() - t0
-      } else if (spec.type === AlgorithmType.DIJKSTRA) {
-        const t0 = Date.now()
-        res = new DijkstraPathfinder().findPath(map, this.startPos, this.endPos, opts)
-        elapsedMs = Date.now() - t0
-      } else if (spec.type === AlgorithmType.DSTAR_LITE) {
-        const t0 = Date.now()
-        res = new DStarLitePathfinder().findPath(map, this.startPos, this.endPos, opts)
-        elapsedMs = Date.now() - t0
-      } else if (spec.type === AlgorithmType.THETA_STAR) {
-        const t0 = Date.now()
-        res = new ThetaStarPathfinder().findPath(map, this.startPos, this.endPos, opts)
-        elapsedMs = Date.now() - t0
-      } else if (spec.type === AlgorithmType.RRT) {
-        const t0 = Date.now()
-        res = new RRTPathfinder().findPath(map, this.startPos, this.endPos, opts)
-        elapsedMs = Date.now() - t0
-      } else if (spec.type === AlgorithmType.PRM) {
-        const t0 = Date.now()
-        res = new PRMPathfinder().findPath(map, this.startPos, this.endPos, opts)
-        elapsedMs = Date.now() - t0
-      } else if (spec.type === AlgorithmType.BFS) {
-        const t0 = Date.now()
-        res = new BFSPathfinder().findPath(map, this.startPos, this.endPos, opts)
-        elapsedMs = Date.now() - t0
-      } else if (spec.type === AlgorithmType.DFS) {
-        const t0 = Date.now()
-        res = new DFSPathfinder().findPath(map, this.startPos, this.endPos, opts)
-        elapsedMs = Date.now() - t0
-      } else if (spec.type === AlgorithmType.GREEDY_BFS) {
-        const t0 = Date.now()
-        res = new GreedyBFSPathfinder().findPath(map, this.startPos, this.endPos, opts)
-        elapsedMs = Date.now() - t0
-      } else if (spec.type === AlgorithmType.IDA_STAR) {
-        const t0 = Date.now()
-        res = new IDAStarPathfinder().findPath(map, this.startPos, this.endPos, opts)
-        elapsedMs = Date.now() - t0
-      } else {
-        results.push(new AlgorithmCompareResult(spec.id, false, false, 0, 0, 0, 0, new Array<boolean>(n).fill(false), new Array<boolean>(n).fill(false), []))
-        continue
-      }
-
-      const exploredMask: boolean[] = new Array<boolean>(n).fill(false)
-      const pathMask: boolean[] = new Array<boolean>(n).fill(false)
-
-      for (let k = 0; k < res.explored.length; k++) {
-        const p = res.explored[k]
-        const id = p.row * this.mapData.cols + p.col
-        if (id >= 0 && id < n) {
-          exploredMask[id] = true
+      const directed = this.params.graphEdgeDirection === 'directed'
+      const results: AlgorithmCompareResult[] = []
+      for (let i = 0; i < this.selectedAlgorithms.length; i++) {
+        const spec = this.selectedAlgorithms[i]
+        let res: GraphSearchResult | null = null
+        let elapsedMs: number = 0
+        const heuristicType = spec.type === AlgorithmType.ASTAR && spec.heuristicType ? spec.heuristicType : this.params.heuristicType
+        const opts: PathfindingOptions = {
+          allowDiagonal: false,
+          heuristicType: heuristicType,
+          heuristicWeight: this.params.heuristicWeight
         }
-      }
-      for (let k = 0; k < res.path.length; k++) {
-        const p = res.path[k]
-        const id = p.row * this.mapData.cols + p.col
-        if (id >= 0 && id < n) {
-          pathMask[id] = true
+        if (spec.type === AlgorithmType.ASTAR) {
+          const t0 = Date.now()
+          res = new GraphAStarPathfinder().findPath(this.graphNodes, this.graphEdges, this.graphStartNodeId, this.graphEndNodeId, opts, directed, heuristicType)
+          elapsedMs = Date.now() - t0
+        } else if (spec.type === AlgorithmType.DIJKSTRA) {
+          const t0 = Date.now()
+          res = new GraphDijkstraPathfinder().findPath(this.graphNodes, this.graphEdges, this.graphStartNodeId, this.graphEndNodeId, opts, directed)
+          elapsedMs = Date.now() - t0
+        } else if (spec.type === AlgorithmType.BFS) {
+          const t0 = Date.now()
+          res = new GraphBFSPathfinder().findPath(this.graphNodes, this.graphEdges, this.graphStartNodeId, this.graphEndNodeId, opts, directed)
+          elapsedMs = Date.now() - t0
+        } else if (spec.type === AlgorithmType.DFS) {
+          const t0 = Date.now()
+          res = new GraphDFSPathfinder().findPath(this.graphNodes, this.graphEdges, this.graphStartNodeId, this.graphEndNodeId, opts, directed)
+          elapsedMs = Date.now() - t0
+        } else if (spec.type === AlgorithmType.GREEDY_BFS) {
+          const t0 = Date.now()
+          res = new GraphGreedyBFSPathfinder().findPath(this.graphNodes, this.graphEdges, this.graphStartNodeId, this.graphEndNodeId, opts, directed, heuristicType)
+          elapsedMs = Date.now() - t0
+        } else {
+          results.push(new AlgorithmCompareResult(spec.id, false, false, 0, 0, 0, 0, [], [], [], [], []))
+          continue
         }
+        results.push(new AlgorithmCompareResult(spec.id, true, res.found, res.cost, res.exploredIds.length, res.pathIds.length, elapsedMs, [], [], [], res.exploredIds, res.pathIds))
       }
-
-      const pathIds: number[] = []
-      for (let k = 0; k < res.path.length; k++) {
-        const p = res.path[k]
-        const id = p.row * this.mapData.cols + p.col
-        if (id >= 0 && id < n) {
-          pathIds.push(id)
-        }
-      }
-
-      results.push(new AlgorithmCompareResult(spec.id, true, res.found, res.cost, res.explored.length, res.path.length, elapsedMs, exploredMask, pathMask, pathIds))
+      this.compareResults = results
+      this.compareVersion = this.compareVersion + 1
+      this.statusText = '对比完成'
+      return
     }
-
-    this.compareResults = results
-    this.statusText = '对比完成'
+    this.statusText = '当前地图类型暂不支持对比'
   }
 
   getCompareNodeType(algoId: string, row: number, col: number, base: NodeType): NodeType {
@@ -656,6 +715,7 @@ export class NavixStore {
         this.clearVisualization()
       }
       this.compareResults = []
+      this.compareVersion = this.compareVersion + 1
       this.statusText = '关系图就绪'
     } else {
       if (this.currentTool === ToolType.GRAPH_NODE || this.currentTool === ToolType.GRAPH_ERASER || this.currentTool === ToolType.GRAPH_GENERATE || this.currentTool === ToolType.GRAPH_EDIT) {
@@ -701,6 +761,8 @@ export class NavixStore {
       showGridLines: partial.showGridLines !== undefined ? partial.showGridLines : prev.showGridLines,
       graphNodeRadius: partial.graphNodeRadius !== undefined ? partial.graphNodeRadius : prev.graphNodeRadius,
       graphNodeColor: partial.graphNodeColor !== undefined ? partial.graphNodeColor : prev.graphNodeColor,
+      graphEdgeColor: partial.graphEdgeColor !== undefined ? partial.graphEdgeColor : prev.graphEdgeColor,
+      graphEdgeDirection: partial.graphEdgeDirection !== undefined ? partial.graphEdgeDirection : prev.graphEdgeDirection,
       theme: partial.theme !== undefined ? partial.theme : prev.theme,
       heuristicType: partial.heuristicType !== undefined ? partial.heuristicType : prev.heuristicType,
       allowDiagonal: partial.allowDiagonal !== undefined ? partial.allowDiagonal : prev.allowDiagonal,
@@ -711,6 +773,7 @@ export class NavixStore {
     if (next.allowDiagonal !== prev.allowDiagonal) {
       if (this.compareResults.length > 0) {
         this.compareResults = []
+        this.compareVersion = this.compareVersion + 1
       }
       if (this.visualizationMode !== VisualizationMode.NONE) {
         this.clearVisualization()
@@ -773,17 +836,11 @@ export class NavixStore {
     if (this.currentMapType !== MapType.GRAPH) {
       return false
     }
-    if (row < 0 || col < 0) {
-      return false
-    }
     return this.findGraphNodeIndex(row, col) >= 0
   }
 
   getGraphNodeAt(row: number, col: number): GraphNode | null {
     if (this.currentMapType !== MapType.GRAPH) {
-      return null
-    }
-    if (row < 0 || col < 0) {
       return null
     }
     const idx = this.findGraphNodeIndex(row, col)
@@ -805,6 +862,17 @@ export class NavixStore {
     return -1
   }
 
+  getGraphNodeById(id: number): GraphNode | null {
+    if (this.currentMapType !== MapType.GRAPH) {
+      return null
+    }
+    const idx = this.findGraphNodeIndexById(id)
+    if (idx < 0) {
+      return null
+    }
+    return this.graphNodes[idx]
+  }
+
   getSelectedGraphNode(): GraphNode | null {
     if (this.currentMapType !== MapType.GRAPH) {
       return null
@@ -819,16 +887,150 @@ export class NavixStore {
     return this.graphNodes[idx]
   }
 
-  private getDefaultGraphNodeColor(): string {
+  addGraphEdge(sourceId: number, targetId: number, weight?: number): void {
+    if (this.currentMapType !== MapType.GRAPH) {
+      return
+    }
+    if (!Number.isFinite(sourceId) || !Number.isFinite(targetId)) {
+      return
+    }
+    if (sourceId <= 0 || targetId <= 0) {
+      return
+    }
+    if (sourceId === targetId) {
+      return
+    }
+    if (this.findGraphNodeIndexById(sourceId) < 0 || this.findGraphNodeIndexById(targetId) < 0) {
+      return
+    }
+    for (let i = 0; i < this.graphEdges.length; i++) {
+      const e = this.graphEdges[i]
+      if (e.sourceId === sourceId && e.targetId === targetId) {
+        return
+      }
+    }
+    const w = weight !== undefined && Number.isFinite(weight) && weight > 0 ? weight : 1
+    const id = this.graphNextEdgeId > 0 ? this.graphNextEdgeId : 1
+    const edge: GraphEdge = {
+      id: id,
+      label: '',
+      sourceId: sourceId,
+      targetId: targetId,
+      sourcePort: 'center',
+      targetPort: 'center',
+      color: this.getDefaultGraphEdgeColor(),
+      size: 2,
+      weight: w
+    }
+    this.graphNextEdgeId = id + 1
+    const next: GraphEdge[] = []
+    for (let i = 0; i < this.graphEdges.length; i++) {
+      next.push(this.graphEdges[i])
+    }
+    next.push(edge)
+    this.graphEdges = next
+    this.markMapChanged()
+  }
+
+  removeGraphEdgeById(id: number): void {
+    if (this.currentMapType !== MapType.GRAPH) {
+      return
+    }
+    if (!Number.isFinite(id) || id <= 0) {
+      return
+    }
+    const next: GraphEdge[] = []
+    let removed = false
+    for (let i = 0; i < this.graphEdges.length; i++) {
+      const e = this.graphEdges[i]
+      if (e.id === id) {
+        removed = true
+        continue
+      }
+      next.push(e)
+    }
+    if (!removed) {
+      return
+    }
+    this.graphEdges = next
+    this.markMapChanged()
+  }
+
+  private removeGraphEdgesForNode(nodeId: number): void {
+    if (this.graphEdges.length === 0) {
+      return
+    }
+    const next: GraphEdge[] = []
+    let removed = false
+    for (let i = 0; i < this.graphEdges.length; i++) {
+      const e = this.graphEdges[i]
+      if (e.sourceId === nodeId || e.targetId === nodeId) {
+        removed = true
+        continue
+      }
+      next.push(e)
+    }
+    if (removed) {
+      this.graphEdges = next
+    }
+  }
+
+  getDefaultGraphNodeColor(): string {
     if (this.params.graphNodeColor && this.params.graphNodeColor.length > 0) {
       return this.params.graphNodeColor
     }
-    return this.getColor('navix_accent_highlight')
+    return this.getColor('navix_graph_node_default')
+  }
+
+  getDefaultGraphEdgeColor(): string {
+    if (this.params.graphEdgeColor && this.params.graphEdgeColor.length > 0) {
+      return this.params.graphEdgeColor
+    }
+    return this.getColor('navix_graph_edge_default')
   }
 
   private getDefaultGraphNodeSize(): number {
     const v = this.params.graphNodeRadius
     return Number.isFinite(v) && v > 0 ? v : 6
+  }
+
+  shiftGraphNodes(deltaRow: number, deltaCol: number): void {
+    if (this.currentMapType !== MapType.GRAPH) {
+      return
+    }
+    if (this.graphNodes.length === 0) {
+      return
+    }
+    if (!Number.isFinite(deltaRow) || !Number.isFinite(deltaCol)) {
+      return
+    }
+    let dr = Math.trunc(deltaRow)
+    let dc = Math.trunc(deltaCol)
+    if (dr === 0 && dc === 0) {
+      return
+    }
+    const next: GraphNode[] = []
+    for (let i = 0; i < this.graphNodes.length; i++) {
+      const n = this.graphNodes[i]
+      const nn: GraphNode = {
+        id: n.id,
+        label: n.label,
+        position: { row: n.position.row + dr, col: n.position.col + dc },
+        color: n.color,
+        size: n.size,
+        isSelected: n.isSelected
+      }
+      next.push(nn)
+      this.ensureGraphVisualBounds(nn.position.row, nn.position.col)
+    }
+    next.sort((a: GraphNode, b: GraphNode) => {
+      if (a.position.row !== b.position.row) {
+        return a.position.row - b.position.row
+      }
+      return a.position.col - b.position.col
+    })
+    this.graphNodes = next
+    this.markMapChanged()
   }
 
   private setGraphSelectedId(id: number): void {
@@ -862,6 +1064,60 @@ export class NavixStore {
 
   clearGraphSelection(): void {
     this.setGraphSelectedId(-1)
+  }
+
+  private setGraphStartNodeId(id: number): void {
+    const safeId = Number.isFinite(id) ? id : -1
+    if (safeId > 0 && this.findGraphNodeIndexById(safeId) < 0) {
+      return
+    }
+    if (this.graphStartNodeId === safeId) {
+      return
+    }
+    this.graphStartNodeId = safeId
+    if (safeId > 0 && this.graphEndNodeId === safeId) {
+      this.graphEndNodeId = -1
+    }
+    this.markMapChanged()
+  }
+
+  private setGraphEndNodeId(id: number): void {
+    const safeId = Number.isFinite(id) ? id : -1
+    if (safeId > 0 && this.findGraphNodeIndexById(safeId) < 0) {
+      return
+    }
+    if (this.graphEndNodeId === safeId) {
+      return
+    }
+    this.graphEndNodeId = safeId
+    if (safeId > 0 && this.graphStartNodeId === safeId) {
+      this.graphStartNodeId = -1
+    }
+    this.markMapChanged()
+  }
+
+  setGraphStartAt(row: number, col: number): void {
+    if (this.currentMapType !== MapType.GRAPH) {
+      return
+    }
+    const node = this.getGraphNodeAt(row, col)
+    if (!node) {
+      this.statusText = '请先添加节点'
+      return
+    }
+    this.setGraphStartNodeId(node.id)
+  }
+
+  setGraphEndAt(row: number, col: number): void {
+    if (this.currentMapType !== MapType.GRAPH) {
+      return
+    }
+    const node = this.getGraphNodeAt(row, col)
+    if (!node) {
+      this.statusText = '请先添加节点'
+      return
+    }
+    this.setGraphEndNodeId(node.id)
   }
 
   selectGraphNodeAt(row: number, col: number): void {
@@ -1009,8 +1265,15 @@ export class NavixStore {
         }
       }
       this.graphNodes = next
+      this.removeGraphEdgesForNode(removed.id)
       if (this.graphSelectedNodeId === removed.id) {
         this.setGraphSelectedId(-1)
+      }
+      if (this.graphStartNodeId === removed.id) {
+        this.graphStartNodeId = -1
+      }
+      if (this.graphEndNodeId === removed.id) {
+        this.graphEndNodeId = -1
       }
     }
     this.markMapChanged()
@@ -1021,12 +1284,336 @@ export class NavixStore {
       return
     }
     this.graphNodes = []
+    this.graphEdges = []
     this.graphSelectedNodeId = -1
+    this.graphStartNodeId = -1
+    this.graphEndNodeId = -1
     this.graphNextNodeId = 1
+    this.graphNextEdgeId = 1
     this.graphSelectedShowLabel = false
     this.graphEditMenuOpen = false
     this.graphEditDialogOpen = false
     this.markMapChanged()
+  }
+
+  private clampGraphMatrixN(n: number): number {
+    if (!Number.isFinite(n)) {
+      return 4
+    }
+    const v = Math.trunc(n)
+    if (v < 1) {
+      return 1
+    }
+    if (v > 50) {
+      return 50
+    }
+    return v
+  }
+
+  private createZeroGraphMatrix(n: number): string[] {
+    const size = n * n
+    const res: string[] = []
+    for (let i = 0; i < size; i++) {
+      res.push('0')
+    }
+    return res
+  }
+
+  openGraphMatrixDialog(): void {
+    if (this.currentMapType !== MapType.GRAPH) {
+      return
+    }
+    const curN = this.graphNextNodeId > 1 ? this.graphNextNodeId - 1 : 4
+    const n = this.clampGraphMatrixN(curN)
+    this.graphMatrixN = n
+    this.graphMatrixCells = this.createZeroGraphMatrix(n)
+    this.graphMatrixDialogOpen = true
+  }
+
+  closeGraphMatrixDialog(): void {
+    this.graphMatrixDialogOpen = false
+  }
+
+  setGraphMatrixNFromText(text: string): void {
+    const v = Number(text)
+    const n = this.clampGraphMatrixN(v)
+    if (n === this.graphMatrixN && this.graphMatrixCells.length === n * n) {
+      return
+    }
+    this.graphMatrixN = n
+    this.graphMatrixCells = this.createZeroGraphMatrix(n)
+  }
+
+  setGraphMatrixCell(row: number, col: number, text: string): void {
+    const n = this.graphMatrixN
+    if (row < 0 || col < 0 || row >= n || col >= n) {
+      return
+    }
+    if (row === col) {
+      return
+    }
+    if (this.params.graphEdgeDirection === 'bidirectional' && row > col) {
+      return
+    }
+    const idx = row * n + col
+    if (idx < 0 || idx >= this.graphMatrixCells.length) {
+      return
+    }
+    const next: string[] = []
+    for (let i = 0; i < this.graphMatrixCells.length; i++) {
+      if (i === idx) {
+        next.push(text)
+      } else {
+        next.push(this.graphMatrixCells[i])
+      }
+    }
+    this.graphMatrixCells = next
+  }
+
+  setGraphMatrixLayout(layout: string): void {
+    if (layout === 'grid' || layout === 'circle' || layout === 'scatter') {
+      this.graphMatrixLayout = layout
+    }
+  }
+
+  randomizeGraphMatrix(maxWeight?: number, density?: number): void {
+    const n = this.graphMatrixN
+    if (n <= 0) {
+      return
+    }
+    const rawMax = Number(maxWeight)
+    const rawDensity = Number(density)
+    const mw = Number.isFinite(rawMax) ? Math.trunc(rawMax) : 9
+    const d = Number.isFinite(rawDensity) ? rawDensity : 0.35
+    const maxW = mw < 1 ? 1 : (mw > 99 ? 99 : mw)
+    const dens = d < 0 ? 0 : (d > 1 ? 1 : d)
+    const directed = this.params.graphEdgeDirection === 'directed'
+    const next: string[] = []
+    for (let i = 0; i < n; i++) {
+      for (let j = 0; j < n; j++) {
+        if (i === j) {
+          next.push('0')
+          continue
+        }
+        if (!directed && i > j) {
+          next.push('0')
+          continue
+        }
+        if (Math.random() >= dens) {
+          next.push('0')
+          continue
+        }
+        const w = 1 + Math.floor(Math.random() * maxW)
+        next.push(`${w}`)
+      }
+    }
+    this.graphMatrixCells = next
+  }
+
+  applyGraphMatrixDialog(): void {
+    if (this.currentMapType !== MapType.GRAPH) {
+      return
+    }
+    const n = this.graphMatrixN
+    if (n <= 0) {
+      return
+    }
+    this.clearGraphNodes()
+    const step = 3
+    const base = 2
+    const positions: GridPos[] = []
+    const layout = this.graphMatrixLayout
+    if (layout === 'circle') {
+      const rows = Math.ceil(Math.sqrt(n))
+      const centerR = base + rows * step
+      const centerC = base + rows * step
+      const radius = Math.max(4, Math.round(rows * step * 0.9))
+      for (let i = 0; i < n; i++) {
+        const ang = (Math.PI * 2 * i) / n
+        const rr = Math.max(0, Math.round(centerR + Math.sin(ang) * radius))
+        const cc = Math.max(0, Math.round(centerC + Math.cos(ang) * radius))
+        positions.push({ row: rr, col: cc })
+      }
+    } else if (layout === 'scatter') {
+      const unit = 1
+      const side = Math.max(14, Math.ceil(Math.sqrt(n)) * step * 3)
+      const bucket = Math.floor(side / unit)
+      const targetMinDist = Math.max(3, step + 1)
+      const targetMinDist2 = targetMinDist * targetMinDist
+      const runs = 10
+      const triesPerNode = 50
+      let bestScore = -1
+      let bestSecond = -1
+      let bestPos: GridPos[] = []
+      for (let run = 0; run < runs; run++) {
+        const placed: GridPos[] = []
+        const used: Set<string> = new Set<string>()
+        let runMinDist2 = Number.POSITIVE_INFINITY
+        let runSumMinDist2 = 0
+        let ok = true
+        for (let i = 0; i < n; i++) {
+          let bestLocalR = 0
+          let bestLocalC = 0
+          let bestLocalMin2 = -1
+          let found = false
+          for (let t = 0; t < triesPerNode; t++) {
+            const rr = base + Math.floor(Math.random() * bucket) * unit
+            const cc = base + Math.floor(Math.random() * bucket) * unit
+            const key = `${rr}_${cc}`
+            if (used.has(key)) {
+              continue
+            }
+            let min2 = Number.POSITIVE_INFINITY
+            for (let k = 0; k < placed.length; k++) {
+              const pr = placed[k].row
+              const pc = placed[k].col
+              const dr = rr - pr
+              const dc = cc - pc
+              const d2 = dr * dr + dc * dc
+              if (d2 < min2) {
+                min2 = d2
+              }
+              if (min2 <= bestLocalMin2) {
+                break
+              }
+            }
+            if (placed.length === 0) {
+              min2 = Number.POSITIVE_INFINITY
+            }
+            if (!found || min2 > bestLocalMin2) {
+              bestLocalMin2 = min2
+              bestLocalR = rr
+              bestLocalC = cc
+              found = true
+              if (placed.length > 0 && min2 >= targetMinDist2) {
+                break
+              }
+            }
+          }
+          if (!found) {
+            ok = false
+            break
+          }
+          const key = `${bestLocalR}_${bestLocalC}`
+          used.add(key)
+          const p: GridPos = { row: bestLocalR, col: bestLocalC }
+          placed.push(p)
+          if (placed.length > 1 && Number.isFinite(bestLocalMin2) && bestLocalMin2 < Number.POSITIVE_INFINITY) {
+            if (bestLocalMin2 < runMinDist2) {
+              runMinDist2 = bestLocalMin2
+            }
+            runSumMinDist2 += bestLocalMin2
+          }
+        }
+        if (!ok || placed.length !== n) {
+          continue
+        }
+        const score = Number.isFinite(runMinDist2) ? runMinDist2 : 0
+        const second = runSumMinDist2
+        if (score > bestScore || (score === bestScore && second > bestSecond)) {
+          bestScore = score
+          bestSecond = second
+          bestPos = placed
+        }
+      }
+      if (bestPos.length === n) {
+        for (let i = 0; i < bestPos.length; i++) {
+          positions.push(bestPos[i])
+        }
+      } else {
+        const cols = Math.ceil(Math.sqrt(n))
+        for (let i = 0; i < n; i++) {
+          const r = base + Math.floor(i / cols) * step
+          const c = base + (i % cols) * step
+          positions.push({ row: r, col: c })
+        }
+      }
+    } else {
+      const cols = Math.ceil(Math.sqrt(n))
+      for (let i = 0; i < n; i++) {
+        const r = base + Math.floor(i / cols) * step
+        const c = base + (i % cols) * step
+        positions.push({ row: r, col: c })
+      }
+    }
+    let minRow = 0
+    let maxRow = 0
+    let minCol = 0
+    let maxCol = 0
+    for (let i = 0; i < positions.length; i++) {
+      const r = positions[i].row
+      const c = positions[i].col
+      this.setGraphNode(r, c, true)
+      if (i === 0) {
+        minRow = r
+        maxRow = r
+        minCol = c
+        maxCol = c
+      } else {
+        if (r < minRow) {
+          minRow = r
+        }
+        if (r > maxRow) {
+          maxRow = r
+        }
+        if (c < minCol) {
+          minCol = c
+        }
+        if (c > maxCol) {
+          maxCol = c
+        }
+      }
+    }
+    const centerRow = (minRow + maxRow) / 2
+    const centerCol = (minCol + maxCol) / 2
+    const desiredRow = this.graphVisualRows / 2
+    const desiredCol = this.graphVisualCols / 2
+    const dr = Math.round(desiredRow - centerRow)
+    const dc = Math.round(desiredCol - centerCol)
+    if (dr !== 0 || dc !== 0) {
+      this.shiftGraphNodes(dr, dc)
+    }
+    const directed = this.params.graphEdgeDirection === 'directed'
+    if (directed) {
+      for (let i = 0; i < n; i++) {
+        for (let j = 0; j < n; j++) {
+          if (i === j) {
+            continue
+          }
+          const idx = i * n + j
+          if (idx < 0 || idx >= this.graphMatrixCells.length) {
+            continue
+          }
+          const w = Number(this.graphMatrixCells[idx])
+          if (Number.isFinite(w) && w > 0) {
+            this.addGraphEdge(i + 1, j + 1, w)
+          }
+        }
+      }
+    } else {
+      for (let i = 0; i < n; i++) {
+        for (let j = i + 1; j < n; j++) {
+          const idx1 = i * n + j
+          const idx2 = j * n + i
+          let w1 = 0
+          let w2 = 0
+          if (idx1 >= 0 && idx1 < this.graphMatrixCells.length) {
+            const t1 = Number(this.graphMatrixCells[idx1])
+            w1 = Number.isFinite(t1) && t1 > 0 ? t1 : 0
+          }
+          if (idx2 >= 0 && idx2 < this.graphMatrixCells.length) {
+            const t2 = Number(this.graphMatrixCells[idx2])
+            w2 = Number.isFinite(t2) && t2 > 0 ? t2 : 0
+          }
+          const w = w1 > w2 ? w1 : w2
+          if (w > 0) {
+            this.addGraphEdge(i + 1, j + 1, w)
+          }
+        }
+      }
+    }
+    this.graphMatrixDialogOpen = false
+    this.statusText = '已从关系矩阵生成'
   }
 
   openGraphEditMenu(): void {
@@ -1137,6 +1724,14 @@ export class NavixStore {
     if (this.currentTool === null || this.currentTool === ToolType.SELECT) {
       return
     }
+    if (this.currentTool === ToolType.START) {
+      this.setGraphStartAt(row, col)
+      return
+    }
+    if (this.currentTool === ToolType.END) {
+      this.setGraphEndAt(row, col)
+      return
+    }
     if (this.currentTool === ToolType.GRAPH_GENERATE) {
       this.generateGraphNodes()
       return
@@ -1163,6 +1758,7 @@ export class NavixStore {
     this.mapVersion++
     if (this.compareResults.length > 0) {
       this.compareResults = []
+      this.compareVersion = this.compareVersion + 1
     }
     if (this.visualizationMode !== VisualizationMode.NONE && this.visualizationAlgorithmId !== null) {
       const spec = this.getAlgorithmSpecById(this.visualizationAlgorithmId)
@@ -1550,108 +2146,161 @@ export class NavixStore {
   }
 
   startVisualization(mode: VisualizationMode, spec: AlgorithmSpec): void {
-    if (this.currentMapType !== MapType.GRID) {
-      this.statusText = '当前仅支持栅格图可视化'
-      return
-    }
-    if (!this.startPos || !this.endPos) {
-      this.statusText = '请先设置起点与终点'
-      return
-    }
-    if (!(spec.type === AlgorithmType.ASTAR
-      || spec.type === AlgorithmType.DIJKSTRA
-      || spec.type === AlgorithmType.DSTAR_LITE
-      || spec.type === AlgorithmType.THETA_STAR
-      || spec.type === AlgorithmType.RRT
-      || spec.type === AlgorithmType.PRM
-      || spec.type === AlgorithmType.BFS
-      || spec.type === AlgorithmType.DFS
-      || spec.type === AlgorithmType.GREEDY_BFS
-      || spec.type === AlgorithmType.IDA_STAR)) {
-      this.statusText = '当前仅实现 A* / Dijkstra / D* Lite / Theta* / RRT / PRM / BFS / DFS / 贪心BFS / IDA* 的可视化'
-      return
-    }
-
-    const map = new GridMapFromMapData(this.mapData)
-    const exploredIds: number[] = []
-    const heuristicType = spec.type === AlgorithmType.ASTAR && spec.heuristicType ? spec.heuristicType : this.params.heuristicType
-    const heuristicWeight = spec.type === AlgorithmType.IDA_STAR && spec.weight !== undefined ? spec.weight : (spec.type === AlgorithmType.DSTAR_LITE ? 1.0 : this.params.heuristicWeight)
-    const opts: PathfindingOptions = {
-      allowDiagonal: this.params.allowDiagonal,
-      heuristicType: heuristicType,
-      heuristicWeight: heuristicWeight,
-      onStep: (currentId: number, _openIds: number[]) => {
-        exploredIds.push(currentId)
+    if (this.currentMapType === MapType.GRID) {
+      if (!this.startPos || !this.endPos) {
+        this.statusText = '请先设置起点与终点'
+        return
       }
-    }
-
-    let res: PathfindingResult
-    if (spec.type === AlgorithmType.ASTAR) {
-      this.dStarLitePlanner = null
-      res = new AStarPathfinder().findPath(map, this.startPos, this.endPos, opts)
-    } else if (spec.type === AlgorithmType.DIJKSTRA) {
-      this.dStarLitePlanner = null
-      res = new DijkstraPathfinder().findPath(map, this.startPos, this.endPos, opts)
-    } else if (spec.type === AlgorithmType.DSTAR_LITE) {
-      this.dStarLitePendingCells = []
-      this.dStarLitePendingStart = null
-      this.dStarLitePendingGoal = null
-      this.dStarLitePlanner = new DStarLitePlanner(map, this.startPos, this.endPos, opts)
-      res = this.dStarLitePlanner.replan(opts).result
-    } else if (spec.type === AlgorithmType.THETA_STAR) {
-      this.dStarLitePlanner = null
-      res = new ThetaStarPathfinder().findPath(map, this.startPos, this.endPos, opts)
-    } else if (spec.type === AlgorithmType.RRT) {
-      this.dStarLitePlanner = null
-      res = new RRTPathfinder().findPath(map, this.startPos, this.endPos, opts)
-    } else if (spec.type === AlgorithmType.PRM) {
-      this.dStarLitePlanner = null
-      res = new PRMPathfinder().findPath(map, this.startPos, this.endPos, opts)
-    } else if (spec.type === AlgorithmType.BFS) {
-      this.dStarLitePlanner = null
-      res = new BFSPathfinder().findPath(map, this.startPos, this.endPos, opts)
-    } else if (spec.type === AlgorithmType.DFS) {
-      this.dStarLitePlanner = null
-      res = new DFSPathfinder().findPath(map, this.startPos, this.endPos, opts)
-    } else {
-      this.dStarLitePlanner = null
-      if (spec.type === AlgorithmType.GREEDY_BFS) {
-        res = new GreedyBFSPathfinder().findPath(map, this.startPos, this.endPos, opts)
+      if (!(spec.type === AlgorithmType.ASTAR
+        || spec.type === AlgorithmType.DIJKSTRA
+        || spec.type === AlgorithmType.DSTAR_LITE
+        || spec.type === AlgorithmType.THETA_STAR
+        || spec.type === AlgorithmType.RRT
+        || spec.type === AlgorithmType.PRM
+        || spec.type === AlgorithmType.BFS
+        || spec.type === AlgorithmType.DFS
+        || spec.type === AlgorithmType.GREEDY_BFS
+        || spec.type === AlgorithmType.IDA_STAR)) {
+        this.statusText = '当前仅实现 A* / Dijkstra / D* Lite / Theta* / RRT / PRM / BFS / DFS / 贪心BFS / IDA* 的可视化'
+        return
+      }
+      const map = new GridMapFromMapData(this.mapData)
+      const exploredIds: number[] = []
+      const heuristicType = spec.type === AlgorithmType.ASTAR && spec.heuristicType ? spec.heuristicType : this.params.heuristicType
+      const heuristicWeight = spec.type === AlgorithmType.IDA_STAR && spec.weight !== undefined ? spec.weight : (spec.type === AlgorithmType.DSTAR_LITE ? 1.0 : this.params.heuristicWeight)
+      const opts: PathfindingOptions = {
+        allowDiagonal: this.params.allowDiagonal,
+        heuristicType: heuristicType,
+        heuristicWeight: heuristicWeight,
+        onStep: (currentId: number, _openIds: number[]) => {
+          exploredIds.push(currentId)
+        }
+      }
+      let res: PathfindingResult
+      if (spec.type === AlgorithmType.ASTAR) {
+        this.dStarLitePlanner = null
+        res = new AStarPathfinder().findPath(map, this.startPos, this.endPos, opts)
+      } else if (spec.type === AlgorithmType.DIJKSTRA) {
+        this.dStarLitePlanner = null
+        res = new DijkstraPathfinder().findPath(map, this.startPos, this.endPos, opts)
+      } else if (spec.type === AlgorithmType.DSTAR_LITE) {
+        this.dStarLitePendingCells = []
+        this.dStarLitePendingStart = null
+        this.dStarLitePendingGoal = null
+        this.dStarLitePlanner = new DStarLitePlanner(map, this.startPos, this.endPos, opts)
+        res = this.dStarLitePlanner.replan(opts).result
+      } else if (spec.type === AlgorithmType.THETA_STAR) {
+        this.dStarLitePlanner = null
+        res = new ThetaStarPathfinder().findPath(map, this.startPos, this.endPos, opts)
+      } else if (spec.type === AlgorithmType.RRT) {
+        this.dStarLitePlanner = null
+        res = new RRTPathfinder().findPath(map, this.startPos, this.endPos, opts)
+      } else if (spec.type === AlgorithmType.PRM) {
+        this.dStarLitePlanner = null
+        res = new PRMPathfinder().findPath(map, this.startPos, this.endPos, opts)
+      } else if (spec.type === AlgorithmType.BFS) {
+        this.dStarLitePlanner = null
+        res = new BFSPathfinder().findPath(map, this.startPos, this.endPos, opts)
+      } else if (spec.type === AlgorithmType.DFS) {
+        this.dStarLitePlanner = null
+        res = new DFSPathfinder().findPath(map, this.startPos, this.endPos, opts)
       } else {
-        res = new IDAStarPathfinder().findPath(map, this.startPos, this.endPos, opts)
+        this.dStarLitePlanner = null
+        if (spec.type === AlgorithmType.GREEDY_BFS) {
+          res = new GreedyBFSPathfinder().findPath(map, this.startPos, this.endPos, opts)
+        } else {
+          res = new IDAStarPathfinder().findPath(map, this.startPos, this.endPos, opts)
+        }
       }
-    }
-
-    const steps: GridPos[][] = []
-    for (let i = 0; i < res.explored.length; i++) {
-      steps.push([res.explored[i]])
-    }
-    if (exploredIds.length === 0) {
+      const steps: GridPos[][] = []
       for (let i = 0; i < res.explored.length; i++) {
-        exploredIds.push(res.explored[i].row * this.mapData.cols + res.explored[i].col)
+        steps.push([res.explored[i]])
       }
+      if (exploredIds.length === 0) {
+        for (let i = 0; i < res.explored.length; i++) {
+          exploredIds.push(res.explored[i].row * this.mapData.cols + res.explored[i].col)
+        }
+      }
+      const pathIds: number[] = []
+      for (let i = 0; i < res.path.length; i++) {
+        pathIds.push(res.path[i].row * this.mapData.cols + res.path[i].col)
+      }
+      this.visualizationMode = mode
+      this.visualizationAlgorithmId = spec.id
+      this.visualizationExploredIds = exploredIds
+      this.visualizationPathIds = pathIds
+      this.visualizationFound = res.found
+      this.searchSteps = steps
+      this.currentStep = 0
+      this.ensureVisualizationMasks()
+      this.setVisualizationStep(0)
+      this.statusText = '可视化已生成'
+      return
     }
-
-    const pathIds: number[] = []
-    for (let i = 0; i < res.path.length; i++) {
-      pathIds.push(res.path[i].row * this.mapData.cols + res.path[i].col)
+    if (this.currentMapType === MapType.GRAPH) {
+      if (this.graphStartNodeId <= 0 || this.graphEndNodeId <= 0) {
+        this.statusText = '请先设置起点与终点'
+        return
+      }
+      if (!(spec.type === AlgorithmType.ASTAR
+        || spec.type === AlgorithmType.DIJKSTRA
+        || spec.type === AlgorithmType.BFS
+        || spec.type === AlgorithmType.DFS
+        || spec.type === AlgorithmType.GREEDY_BFS)) {
+        this.statusText = '当前仅实现 A* / Dijkstra / BFS / DFS / 贪心BFS 的可视化'
+        return
+      }
+      const directed = this.params.graphEdgeDirection === 'directed'
+      const exploredIds: number[] = []
+      const heuristicType = spec.type === AlgorithmType.ASTAR && spec.heuristicType ? spec.heuristicType : this.params.heuristicType
+      const opts: PathfindingOptions = {
+        allowDiagonal: false,
+        heuristicType: heuristicType,
+        heuristicWeight: this.params.heuristicWeight,
+        onStep: (currentId: number, _openIds: number[]) => {
+          exploredIds.push(currentId)
+        }
+      }
+      let res: GraphSearchResult
+      this.dStarLitePlanner = null
+      if (spec.type === AlgorithmType.ASTAR) {
+        res = new GraphAStarPathfinder().findPath(this.graphNodes, this.graphEdges, this.graphStartNodeId, this.graphEndNodeId, opts, directed, heuristicType)
+      } else if (spec.type === AlgorithmType.DIJKSTRA) {
+        res = new GraphDijkstraPathfinder().findPath(this.graphNodes, this.graphEdges, this.graphStartNodeId, this.graphEndNodeId, opts, directed)
+      } else if (spec.type === AlgorithmType.BFS) {
+        res = new GraphBFSPathfinder().findPath(this.graphNodes, this.graphEdges, this.graphStartNodeId, this.graphEndNodeId, opts, directed)
+      } else if (spec.type === AlgorithmType.DFS) {
+        res = new GraphDFSPathfinder().findPath(this.graphNodes, this.graphEdges, this.graphStartNodeId, this.graphEndNodeId, opts, directed)
+      } else {
+        res = new GraphGreedyBFSPathfinder().findPath(this.graphNodes, this.graphEdges, this.graphStartNodeId, this.graphEndNodeId, opts, directed, heuristicType)
+      }
+      if (exploredIds.length === 0) {
+        for (let i = 0; i < res.exploredIds.length; i++) {
+          exploredIds.push(res.exploredIds[i])
+        }
+      }
+      const steps: GridPos[][] = []
+      for (let i = 0; i < exploredIds.length; i++) {
+        const step: GridPos[] = []
+        steps.push(step)
+      }
+      this.visualizationMode = mode
+      this.visualizationAlgorithmId = spec.id
+      this.visualizationExploredIds = exploredIds
+      this.visualizationPathIds = res.pathIds
+      this.visualizationFound = res.found
+      this.searchSteps = steps
+      this.currentStep = 0
+      this.ensureVisualizationMasks()
+      this.setVisualizationStep(0)
+      this.statusText = '可视化已生成'
+      return
     }
-
-    this.visualizationMode = mode
-    this.visualizationAlgorithmId = spec.id
-    this.visualizationExploredIds = exploredIds
-    this.visualizationPathIds = pathIds
-    this.visualizationFound = res.found
-    this.searchSteps = steps
-    this.currentStep = 0
-
-    this.ensureVisualizationMasks()
-    this.setVisualizationStep(0)
-    this.statusText = '可视化已生成'
+    this.statusText = '当前地图类型暂不支持可视化'
   }
 
   ensureVisualizationMasks(): void {
-    const n = this.mapData.rows * this.mapData.cols
+    const n = this.currentMapType === MapType.GRAPH ? Math.max(1, this.graphNextNodeId + 1) : this.mapData.rows * this.mapData.cols
     if (this.visualizationClosedMask.length !== n) {
       this.visualizationClosedMask = new Array<boolean>(n).fill(false)
     }
@@ -1689,7 +2338,7 @@ export class NavixStore {
     const prev = this.currentStep
     this.currentStep = safe
 
-    const n = this.mapData.rows * this.mapData.cols
+    const n = this.currentMapType === MapType.GRAPH ? Math.max(1, this.graphNextNodeId + 1) : this.mapData.rows * this.mapData.cols
     if (this.visualizationClosedMask.length !== n) {
       this.ensureVisualizationMasks()
     }
@@ -1984,6 +2633,8 @@ export class NavixStore {
       'navix_node_obstacle': '#424242',
       'navix_node_explored': '#90CAF9',
       'navix_node_path': '#FFEB3B',
+      'navix_graph_node_default': '#374151',
+      'navix_graph_edge_default': '#6B7280',
       'navix_button_active': '#007AFF',
       'navix_button_inactive': '#BDBDBD'
     }
@@ -2004,6 +2655,8 @@ export class NavixStore {
       'navix_node_obstacle': '#757575',
       'navix_node_explored': '#42A5F5',
       'navix_node_path': '#FFEE58',
+      'navix_graph_node_default': '#D1D5DB',
+      'navix_graph_edge_default': '#6B7280',
       'navix_button_active': '#0A84FF',
       'navix_button_inactive': '#616161'
     }
