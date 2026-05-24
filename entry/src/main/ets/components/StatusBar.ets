@@ -91,7 +91,7 @@ export struct StatusBar {
           Text(' | ')
             .fontSize(12)
             .fontColor(this.store.getColor('navix_text_secondary'))
-          Text(`路径数: ${this.store.graphEdges.length}`)
+          Text(`路径数: ${this.store.params.graphEdgeDirection === 'bidirectional' ? this.store.graphEdges.length * 2 : this.store.graphEdges.length}`)
             .fontSize(12)
             .fontColor(this.store.getColor('navix_text_secondary'))
         }
@@ -118,12 +118,13 @@ export struct StatusBar {
           .fontColor(this.store.getColor('navix_text_primary'))
           .caretColor(this.store.getColor('navix_accent_highlight'))
           .type(InputType.Number)
-          .width(44)
+          .width(56)
           .height(24)
           .backgroundColor(this.store.getColor('navix_bg_canvas'))
           .border({ width: 1, color: this.zoomValid ? this.store.getColor('navix_border_color') : this.store.getColor('navix_node_end') })
           .borderRadius(4)
-          .padding({ left: 6, right: 6 })
+          .textAlign(TextAlign.Center)
+          .padding({ left: 4, right: 4 })
           .onChange((value: string) => {
             this.zoomText = value
             this.zoomValid = this.parseZoomPercent(this.zoomText) > 0

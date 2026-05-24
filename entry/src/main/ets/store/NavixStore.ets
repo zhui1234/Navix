@@ -187,7 +187,7 @@ export class NavixStore {
       return '栅格'
     }
     if (mapType === MapType.GRAPH) {
-      return '图'
+      return '关系图'
     }
     if (mapType === MapType.MAP_2D5) {
       return '2.5D'

@@ -624,14 +624,25 @@ export struct MainCanvas {
         } else {
           this.drawArrow(ctx, pts.x1, pts.y1, pts.x2, pts.y2, c, w)
         }
-        if (e.label && e.label.length > 0) {
+        const hasLabel = e.label && e.label.trim().length > 0
+        const hasWeight = Number.isFinite(e.weight) && e.weight > 0
+        if (hasLabel || hasWeight) {
           if (!curved) {
             mx = (pts.x1 + pts.x2) / 2
             my = (pts.y1 + pts.y2) / 2
           }
-          ctx.font = `12px sans-serif`
           ctx.fillStyle = this.store.getColor('navix_text_primary')
-          ctx.fillText(e.label, mx + 6, my - 6)
+          if (hasLabel && hasWeight) {
+            ctx.font = `11px sans-serif`
+            ctx.fillText(e.label, mx + 6, my - 10)
+            ctx.fillText(`${e.weight}`, mx + 6, my + 12)
+          } else if (hasLabel) {
+            ctx.font = `12px sans-serif`
+            ctx.fillText(e.label, mx + 6, my - 6)
+          } else {
+            ctx.font = `12px sans-serif`
+            ctx.fillText(`${e.weight}`, mx + 6, my - 6)
+          }
         }
       }
     }
@@ -751,21 +762,17 @@ export struct MainCanvas {
           ctx.textAlign = 'start'
           ctx.textBaseline = 'alphabetic'
         }
-        if (selected) {
-          const fontSize = Math.max(10, Math.round(drawR * 1.6))
-          ctx.font = `${fontSize}px sans-serif`
-          ctx.fillStyle = this.store.getColor('navix_text_primary')
-          const label = `${p.id}`
-          const lx = x + drawR + 6
-          const ly = y - drawR - 6
-          const ty = ly < fontSize ? y + drawR + fontSize : ly
-          ctx.fillText(label, lx, ty)
-
-          if (this.store.graphSelectedShowLabel) {
-            const nodeLabel = p.label && p.label.length > 0 ? p.label : '无标签'
-            ctx.font = `${Math.max(10, Math.round(fontSize * 0.9))}px sans-serif`
-            ctx.fillText(nodeLabel, lx, ty + Math.max(12, Math.round(fontSize * 0.95)))
-          }
+        const fontSize = Math.max(10, Math.round(drawR * 1.6))
+        const lx = x + drawR + 6
+        const ly = y - drawR - 6
+        const ty = ly < fontSize ? y + drawR + fontSize : ly
+        ctx.font = `${fontSize}px sans-serif`
+        ctx.fillStyle = this.store.getColor('navix_text_primary')
+        ctx.fillText(`${p.id}`, lx, ty)
+        if (selected && this.store.graphSelectedShowLabel) {
+          const nodeLabel = p.label && p.label.length > 0 ? p.label : '无标签'
+          ctx.font = `${Math.max(10, Math.round(fontSize * 0.9))}px sans-serif`
+          ctx.fillText(nodeLabel, lx, ty + Math.max(12, Math.round(fontSize * 0.95)))
         }
       }
     }
@@ -1203,6 +1210,23 @@ export struct MainCanvas {
     const dy = py - row * size
     const threshold = Math.max(6, Math.round(size * 0.25))
     if (dx * dx + dy * dy > threshold * threshold) {
+      return null
+    }
+    return { row: row, col: col }
+  }
+
+  pickGraphVertexAtPointLoose(x: number, y: number): GridPos | null {
+    const size = this.getScaledCellSize()
+    if (size <= 0) {
+      return null
+    }
+    const offsetX = this.horizontalScroller.currentOffset().xOffset
+    const offsetY = this.verticalScroller.currentOffset().yOffset
+    const px = x + offsetX
+    const py = y + offsetY
+    const col = Math.round(px / size)
+    const row = Math.round(py / size)
+    if (row < 0 || col < 0) {
       return null
     }
     return { row: row, col: col }
@@ -1998,7 +2022,7 @@ export struct MainCanvas {
                       return
                     }
                   }
-                  const v = this.pickGraphVertexAtPoint(t.x, t.y)
+                  const v = this.pickGraphVertexAtPointLoose(t.x, t.y)
                   if (!v) {
                     return
                   }
