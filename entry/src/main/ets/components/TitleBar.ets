@@ -1,11 +1,57 @@
 import { NavixStore } from '../store/NavixStore'
 import { navixStore } from '../store/NavixStore'
 import { VisualizationMode } from '../models/MapTypes'
+import { window } from '@kit.ArkUI'
+import { common } from '@kit.AbilityKit'
 
 @ComponentV2
 export struct TitleBar {
   @Local store: NavixStore = navixStore
   @Local hoveredMenu: 'file' | 'tools' | 'algorithms' | 'map' | 'help' | null = null
+  @Local isMaximized: boolean = false
+
+  private windowClass: window.Window | null = null
+
+  aboutToAppear(): void {
+    window.getLastWindow(this.getUIContext().getHostContext()).then((win: window.Window) => {
+      this.windowClass = win
+      win.on('windowSizeChange', () => {
+        const props = win.getWindowProperties()
+        this.isMaximized = props.isFullScreen
+      })
+    })
+  }
+
+  handleMinimize(): void {
+    if (this.windowClass) {
+      this.windowClass.minimize()
+    }
+  }
+
+  handleMaximizeOrRestore(): void {
+    if (this.windowClass) {
+      const props = this.windowClass.getWindowProperties()
+      if (props.isFullScreen) {
+        this.windowClass.restore()
+        this.isMaximized = false
+      } else {
+        this.windowClass.maximize()
+        this.isMaximized = true
+      }
+    }
+  }
+
+  handleClose(): void {
+    try {
+      const context = this.getUIContext().getHostContext() as common.UIAbilityContext
+      context.terminateSelf()
+    } catch (_err) {
+      // 降级：尝试最小化
+      if (this.windowClass) {
+        this.windowClass.minimize()
+      }
+    }
+  }
 
   @Builder
   MenuTab(label: string, key: 'file' | 'tools' | 'algorithms' | 'map' | 'help') {
@@ -146,12 +192,30 @@ export struct TitleBar {
         SymbolGlyph($r('sys.symbol.minus'))
           .fontSize(20)
           .fontColor([this.store.getColor('navix_icon_color')])
-        SymbolGlyph($r('sys.symbol.square'))
-          .fontSize(20)
-          .fontColor([this.store.getColor('navix_icon_color')])
+          .onClick(() => {
+            this.handleMinimize()
+          })
+        if (this.isMaximized) {
+          SymbolGlyph($r('sys.symbol.arrow_down_right_and_arrow_up_left'))
+            .fontSize(20)
+            .fontColor([this.store.getColor('navix_icon_color')])
+            .onClick(() => {
+              this.handleMaximizeOrRestore()
+            })
+        } else {
+          SymbolGlyph($r('sys.symbol.square'))
+            .fontSize(20)
+            .fontColor([this.store.getColor('navix_icon_color')])
+            .onClick(() => {
+              this.handleMaximizeOrRestore()
+            })
+        }
         SymbolGlyph($r('sys.symbol.xmark'))
           .fontSize(20)
           .fontColor([this.store.getColor('navix_icon_color')])
+          .onClick(() => {
+            this.handleClose()
+          })
       }
     }
     .width('100%')

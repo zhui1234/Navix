@@ -1,5 +1,9 @@
 import { NavixStore, navixStore } from '../store/NavixStore'
 import { ToolType, LeftPanelState, RightPanelState, MapType, AlgorithmType } from '../models/MapTypes'
+import { picker } from '@kit.CoreFileKit'
+import { fileIo } from '@kit.CoreFileKit'
+import { BusinessError } from '@kit.BasicServicesKit'
+import { util } from '@kit.ArkTS'
 
 const MENU_START_X: number = 68
 const MENU_ITEM_W: number = 64
@@ -79,13 +83,75 @@ export struct TitleBarMenuOverlay {
 
   @Builder
   FileMenu() {
-    Column({ space: 6 }) {
-      Text('文件菜单占位')
-        .fontSize(13)
-        .fontColor(this.store.getColor('navix_text_secondary'))
-        .padding({ left: 10, right: 10, top: 10, bottom: 10 })
+    Column({ space: 4 }) {
+      this.MenuAction('导出为 JSON', false, 'file-export', () => {
+        this.handleExport()
+      })
+      this.MenuAction('从 JSON 导入', false, 'file-import', () => {
+        this.handleImport()
+      })
     }
     .width('100%')
+    .padding({ top: 8, bottom: 8 })
+  }
+
+  handleExport(): void {
+    try {
+      const jsonStr = this.store.getExportJson()
+      const documentSaveOptions = new picker.DocumentSaveOptions()
+      documentSaveOptions.newFileNames = ['navix_map.json']
+      const documentPicker = new picker.DocumentViewPicker()
+      documentPicker.save(documentSaveOptions).then((result: string[]) => {
+        if (result && result.length > 0) {
+          const uri = result[0]
+          try {
+            const file = fileIo.openSync(uri, fileIo.OpenMode.CREATE | fileIo.OpenMode.WRITE_ONLY)
+            fileIo.writeSync(file.fd, jsonStr)
+            fileIo.closeSync(file)
+            this.store.statusText = '地图已导出'
+          } catch (err) {
+            const e = err as BusinessError
+            this.store.statusText = `导出失败: ${e.message}`
+          }
+        }
+      }).catch((err: BusinessError) => {
+        this.store.statusText = `取消导出 (${err.code})`
+      })
+    } catch (err) {
+      const e = err as BusinessError
+      this.store.statusText = `导出错误: ${e.message}`
+    }
+  }
+
+  handleImport(): void {
+    try {
+      const documentSelectOptions = new picker.DocumentSelectOptions()
+      documentSelectOptions.maxSelectNumber = 1
+      const documentPicker = new picker.DocumentViewPicker()
+      documentPicker.select(documentSelectOptions).then((result: string[]) => {
+        if (result && result.length > 0) {
+          const uri = result[0]
+          try {
+            const file = fileIo.openSync(uri, fileIo.OpenMode.READ_ONLY)
+            const stat = fileIo.statSync(file.fd)
+            const buf = new ArrayBuffer(stat.size)
+            fileIo.readSync(file.fd, buf)
+            fileIo.closeSync(file)
+            const decoder = new util.TextDecoder('utf-8')
+            const text = decoder.decodeToString(new Uint8Array(buf))
+            this.store.importFromJson(text)
+          } catch (err) {
+            const e = err as BusinessError
+            this.store.statusText = `导入失败: ${e.message}`
+          }
+        }
+      }).catch((err: BusinessError) => {
+        this.store.statusText = `取消导入 (${err.code})`
+      })
+    } catch (err) {
+      const e = err as BusinessError
+      this.store.statusText = `导入错误: ${e.message}`
+    }
   }
 
   @Builder

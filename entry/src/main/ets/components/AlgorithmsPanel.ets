@@ -92,14 +92,14 @@ export struct AlgorithmsPanel {
       })
 
       if (this.showOtherAlgorithms) {
-        this.AlgorithmButton(this.store.createSimpleSpec(AlgorithmType.DIJKSTRA), 'Dijkstra', '经典最短路径算法，保证找到最优解')
-        this.AlgorithmButton(this.store.createSimpleSpec(AlgorithmType.BFS), 'BFS', '广度优先搜索，逐层扩展节点')
-        this.AlgorithmButton(this.store.createSimpleSpec(AlgorithmType.DFS), 'DFS', '深度优先搜索，沿一条路径深入搜索')
-        this.AlgorithmButton(this.store.createSimpleSpec(AlgorithmType.GREEDY_BFS), '贪心 BFS', '只考虑启发式距离，速度快但不保证最优')
-        this.AlgorithmButton(this.store.createSimpleSpec(AlgorithmType.DSTAR_LITE), 'D* Lite', '动态路径规划，支持地图变化')
-        this.AlgorithmButton(this.store.createSimpleSpec(AlgorithmType.THETA_STAR), 'Theta*', '任意角度路径规划')
-        this.AlgorithmButton(this.store.createSimpleSpec(AlgorithmType.RRT), 'RRT', '快速随机树，适合高维空间')
-        this.AlgorithmButton(this.store.createSimpleSpec(AlgorithmType.PRM), 'PRM', '概率路线图，基于采样的规划')
+        this.AlgorithmButton(this.store.createSimpleSpec(AlgorithmType.DIJKSTRA), 'Dijkstra', '经典最短路径算法，保证找到最优解', '3')
+        this.AlgorithmButton(this.store.createSimpleSpec(AlgorithmType.BFS), 'BFS', '广度优先搜索，逐层扩展节点', '4')
+        this.AlgorithmButton(this.store.createSimpleSpec(AlgorithmType.DFS), 'DFS', '深度优先搜索，沿一条路径深入搜索', '5')
+        this.AlgorithmButton(this.store.createSimpleSpec(AlgorithmType.GREEDY_BFS), '贪心 BFS', '只考虑启发式距离，速度快但不保证最优', '6')
+        this.AlgorithmButton(this.store.createSimpleSpec(AlgorithmType.DSTAR_LITE), 'D* Lite', '动态路径规划，支持地图变化', '7')
+        this.AlgorithmButton(this.store.createSimpleSpec(AlgorithmType.THETA_STAR), 'Theta*', '任意角度路径规划', '8')
+        this.AlgorithmButton(this.store.createSimpleSpec(AlgorithmType.RRT), 'RRT', '快速随机树，适合高维空间', '9')
+        this.AlgorithmButton(this.store.createSimpleSpec(AlgorithmType.PRM), 'PRM', '概率路线图，基于采样的规划', '0')
       }
     }
     .width('100%')
@@ -173,7 +173,7 @@ export struct AlgorithmsPanel {
         })
 
       Column({ space: 2 }) {
-        Text('A*')
+        Text(`A*`)
           .fontSize(12)
           .fontColor(this.store.getColor('navix_text_primary'))
           .fontWeight(this.isTypeSelected(AlgorithmType.ASTAR) ? FontWeight.Medium : FontWeight.Normal)
@@ -189,6 +189,10 @@ export struct AlgorithmsPanel {
       .onClick(() => {
         this.store.toggleCompareAlgorithm(this.store.createAStarSpec('manhattan'))
       })
+
+      Text('1')
+        .fontSize(10)
+        .fontColor(this.store.getColor('navix_text_secondary'))
     }
     .width('100%')
     .padding({ left: 10, right: 10, top: 7, bottom: 7 })
@@ -200,37 +204,46 @@ export struct AlgorithmsPanel {
 
     if (this.showAStar) {
       Column() {
-        this.AlgorithmButton(this.store.createAStarSpec('manhattan'), this.store.getAlgorithmLabel(this.store.createAStarSpec('manhattan')), 'A* 启发函数：Manhattan')
+        this.AlgorithmButton(this.store.createAStarSpec('manhattan'), this.store.getAlgorithmLabel(this.store.createAStarSpec('manhattan')), 'A* 启发函数：Manhattan', '1')
       }
       .padding({ left: 10 })
       Column() {
-        this.AlgorithmButton(this.store.createAStarSpec('euclidean'), this.store.getAlgorithmLabel(this.store.createAStarSpec('euclidean')), 'A* 启发函数：Euclidean')
+        this.AlgorithmButton(this.store.createAStarSpec('euclidean'), this.store.getAlgorithmLabel(this.store.createAStarSpec('euclidean')), 'A* 启发函数：Euclidean', '1')
       }
       .padding({ left: 10 })
       Column() {
-        this.AlgorithmButton(this.store.createAStarSpec('chebyshev'), this.store.getAlgorithmLabel(this.store.createAStarSpec('chebyshev')), 'A* 启发函数：Chebyshev')
+        this.AlgorithmButton(this.store.createAStarSpec('chebyshev'), this.store.getAlgorithmLabel(this.store.createAStarSpec('chebyshev')), 'A* 启发函数：Chebyshev', '1')
       }
       .padding({ left: 10 })
       Column() {
-        this.AlgorithmButton(this.store.createAStarSpec('octile'), this.store.getAlgorithmLabel(this.store.createAStarSpec('octile')), 'A* 启发函数：Octile')
+        this.AlgorithmButton(this.store.createAStarSpec('octile'), this.store.getAlgorithmLabel(this.store.createAStarSpec('octile')), 'A* 启发函数：Octile', '1')
       }
       .padding({ left: 10 })
     }
   }
 
   @Builder
-  AlgorithmButton(spec: AlgorithmSpec, name: string, hint: string) {
-    Column({ space: 2 }) {
-      Text(name)
-        .fontSize(12)
-        .fontColor(this.store.getColor('navix_text_primary'))
-        .fontWeight(this.isSelected(spec) ? FontWeight.Medium : FontWeight.Normal)
+  AlgorithmButton(spec: AlgorithmSpec, name: string, hint: string, shortcut: string = '') {
+    Row() {
+      Column({ space: 2 }) {
+        Text(name)
+          .fontSize(12)
+          .fontColor(this.store.getColor('navix_text_primary'))
+          .fontWeight(this.isSelected(spec) ? FontWeight.Medium : FontWeight.Normal)
 
-      if (this.hoveredAlgorithmId === spec.id) {
-        Text(hint)
+        if (this.hoveredAlgorithmId === spec.id) {
+          Text(hint)
+            .fontSize(10)
+            .fontColor(this.store.getColor('navix_text_secondary'))
+            .lineHeight(13)
+        }
+      }
+      .layoutWeight(1)
+
+      if (shortcut.length > 0) {
+        Text(shortcut)
           .fontSize(10)
           .fontColor(this.store.getColor('navix_text_secondary'))
-          .lineHeight(13)
       }
     }
     .width('100%')
@@ -256,7 +269,7 @@ export struct AlgorithmsPanel {
         })
 
       Column({ space: 2 }) {
-        Text('IDA*')
+        Text(`IDA*`)
           .fontSize(12)
           .fontColor(this.store.getColor('navix_text_primary'))
           .fontWeight(this.isTypeSelected(AlgorithmType.IDA_STAR) ? FontWeight.Medium : FontWeight.Normal)
@@ -273,6 +286,10 @@ export struct AlgorithmsPanel {
         const w = this.getDefaultIDAStarWeight()
         this.store.toggleCompareAlgorithm(this.store.createIDAStarSpec(w))
       })
+
+      Text('2')
+        .fontSize(10)
+        .fontColor(this.store.getColor('navix_text_secondary'))
     }
     .width('100%')
     .padding({ left: 10, right: 10, top: 7, bottom: 7 })
@@ -321,7 +338,7 @@ export struct AlgorithmsPanel {
 
       ForEach(this.store.idaStarWeights, (w: number) => {
         Column() {
-          this.AlgorithmButton(this.store.createIDAStarSpec(w), this.store.getAlgorithmLabel(this.store.createIDAStarSpec(w)), 'IDA* 权重变体')
+          this.AlgorithmButton(this.store.createIDAStarSpec(w), this.store.getAlgorithmLabel(this.store.createIDAStarSpec(w)), 'IDA* 权重变体', '2')
         }
         .padding({ left: 10 })
       }, (w: number) => `${w}`)

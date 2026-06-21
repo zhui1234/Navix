@@ -27,6 +27,7 @@ import { ThetaStarPathfinder } from '../algorithms/ThetaStar'
 import { RRTPathfinder } from '../algorithms/RRT'
 import { PRMPathfinder } from '../algorithms/PRM'
 import { GraphAStarPathfinder, GraphBFSPathfinder, GraphDFSPathfinder, GraphDijkstraPathfinder, GraphGreedyBFSPathfinder, GraphSearchResult } from '../algorithms/GraphSearch'
+import { MapIO } from '../utils/MapIO'
 
 export class AlgorithmCompareResult {
   algoId: string
@@ -438,6 +439,40 @@ export class NavixStore {
       return 'PRM'
     }
     return `${algo}`
+  }
+
+  getAlgorithmShortcut(algo: AlgorithmType): string {
+    if (algo === AlgorithmType.ASTAR) {
+      return '1'
+    }
+    if (algo === AlgorithmType.IDA_STAR) {
+      return '2'
+    }
+    if (algo === AlgorithmType.DIJKSTRA) {
+      return '3'
+    }
+    if (algo === AlgorithmType.BFS) {
+      return '4'
+    }
+    if (algo === AlgorithmType.DFS) {
+      return '5'
+    }
+    if (algo === AlgorithmType.GREEDY_BFS) {
+      return '6'
+    }
+    if (algo === AlgorithmType.DSTAR_LITE) {
+      return '7'
+    }
+    if (algo === AlgorithmType.THETA_STAR) {
+      return '8'
+    }
+    if (algo === AlgorithmType.RRT) {
+      return '9'
+    }
+    if (algo === AlgorithmType.PRM) {
+      return '0'
+    }
+    return ''
   }
 
   private colorHash(id: string): number {
@@ -2663,6 +2698,126 @@ export class NavixStore {
     
     const colors = this.theme === 'light' ? lightColors : darkColors
     return colors[colorName] || '#000000'
+  }
+
+  // ============================================================
+  // 导出/导入
+  // ============================================================
+
+  getExportJson(): string {
+    return MapIO.exportMap(
+      this.currentMapType,
+      this.params,
+      this.mapData,
+      this.startPos,
+      this.endPos,
+      this.graphNodes,
+      this.graphEdges,
+      this.graphVisualRows,
+      this.graphVisualCols,
+      this.graphNextNodeId,
+      this.graphNextEdgeId,
+      this.graphStartNodeId,
+      this.graphEndNodeId
+    )
+  }
+
+  importFromJson(jsonStr: string): boolean {
+    const data = MapIO.parseImport(jsonStr)
+    if (!data) {
+      this.statusText = '导入失败：无效的 JSON 格式'
+      return false
+    }
+
+    // 导入参数
+    if (data.params) {
+      this.updateParams(data.params)
+    }
+
+    if (data.mapType === 'grid') {
+      if (!MapIO.validateGridData(data)) {
+        this.statusText = '导入失败：栅格数据验证不通过'
+        return false
+      }
+      const g = data.grid!
+      const grid: NodeType[][] = []
+      for (let i = 0; i < g.rows; i++) {
+        grid[i] = []
+        for (let j = 0; j < g.cols; j++) {
+          const v = g.cells[i][j]
+          grid[i][j] = v as NodeType
+        }
+      }
+      this.mapData = { grid, rows: g.rows, cols: g.cols }
+      this.startPos = g.startPos
+      this.endPos = g.endPos
+      this.currentMapType = MapType.GRID
+      this.selectedCell = null
+      this.selectedCellMenuOpen = false
+      this.graphNodes = []
+      this.graphEdges = []
+      this.graphSelectedNodeId = -1
+      this.graphStartNodeId = -1
+      this.graphEndNodeId = -1
+      this.graphNextNodeId = 1
+      this.graphNextEdgeId = 1
+      this.graphSelectedShowLabel = false
+      this.graphEditMenuOpen = false
+      this.graphEditDialogOpen = false
+      this.graphEditTargetId = -1
+      if (this.currentTool === ToolType.GRAPH_NODE || this.currentTool === ToolType.GRAPH_ERASER
+        || this.currentTool === ToolType.GRAPH_GENERATE || this.currentTool === ToolType.GRAPH_EDIT
+        || this.currentTool === ToolType.GRAPH_PATH) {
+        this.currentTool = null
+      }
+      this.clearVisualization()
+      this.compareResults = []
+      this.compareVersion = this.compareVersion + 1
+      this.markMapChanged()
+      this.statusText = '栅格地图导入成功'
+      return true
+    }
+
+    if (data.mapType === 'graph') {
+      if (!MapIO.validateGraphData(data)) {
+        this.statusText = '导入失败：关系图数据验证不通过'
+        return false
+      }
+      const g = data.graph!
+      this.graphVisualRows = g.visualRows
+      this.graphVisualCols = g.visualCols
+      this.graphNextNodeId = g.nextNodeId
+      this.graphNextEdgeId = g.nextEdgeId
+      this.graphStartNodeId = g.startNodeId
+      this.graphEndNodeId = g.endNodeId
+      this.graphNodes = g.nodes
+      this.graphEdges = g.edges
+      this.currentMapType = MapType.GRAPH
+      this.startPos = null
+      this.endPos = null
+      this.selectedCell = null
+      this.selectedCellMenuOpen = false
+      this.graphSelectedNodeId = -1
+      this.graphSelectedShowLabel = false
+      this.graphEditMenuOpen = false
+      this.graphEditDialogOpen = false
+      this.graphEditTargetId = -1
+      this.mapData = this.createEmptyMap(Math.max(g.visualRows, 20), Math.max(g.visualCols, 20))
+      if (this.currentTool === ToolType.OBSTACLE || this.currentTool === ToolType.ERASER
+        || this.currentTool === ToolType.RANDOM_OBSTACLE || this.currentTool === ToolType.RANDOM_STARTING
+        || this.currentTool === ToolType.RANDOM_FINISHING) {
+        this.currentTool = null
+      }
+      this.clearVisualization()
+      this.compareResults = []
+      this.compareVersion = this.compareVersion + 1
+      this.markMapChanged()
+      this.statusText = '关系图导入成功'
+      return true
+    }
+
+    this.statusText = '导入失败：未知的地图类型'
+    return false
   }
 }
 

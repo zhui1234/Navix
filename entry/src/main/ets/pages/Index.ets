@@ -104,6 +104,48 @@ struct Index {
       this.store.statusText = `算法: ${this.store.getAlgorithmLabel(spec)}`
       return true
     }
+    if (digit === 4) {
+      const spec = this.store.createSimpleSpec(AlgorithmType.BFS)
+      this.store.toggleCompareAlgorithm(spec)
+      this.store.statusText = `算法: ${this.store.getAlgorithmLabel(spec)}`
+      return true
+    }
+    if (digit === 5) {
+      const spec = this.store.createSimpleSpec(AlgorithmType.DFS)
+      this.store.toggleCompareAlgorithm(spec)
+      this.store.statusText = `算法: ${this.store.getAlgorithmLabel(spec)}`
+      return true
+    }
+    if (digit === 6) {
+      const spec = this.store.createSimpleSpec(AlgorithmType.GREEDY_BFS)
+      this.store.toggleCompareAlgorithm(spec)
+      this.store.statusText = `算法: ${this.store.getAlgorithmLabel(spec)}`
+      return true
+    }
+    if (digit === 7) {
+      const spec = this.store.createSimpleSpec(AlgorithmType.DSTAR_LITE)
+      this.store.toggleCompareAlgorithm(spec)
+      this.store.statusText = `算法: ${this.store.getAlgorithmLabel(spec)}`
+      return true
+    }
+    if (digit === 8) {
+      const spec = this.store.createSimpleSpec(AlgorithmType.THETA_STAR)
+      this.store.toggleCompareAlgorithm(spec)
+      this.store.statusText = `算法: ${this.store.getAlgorithmLabel(spec)}`
+      return true
+    }
+    if (digit === 9) {
+      const spec = this.store.createSimpleSpec(AlgorithmType.RRT)
+      this.store.toggleCompareAlgorithm(spec)
+      this.store.statusText = `算法: ${this.store.getAlgorithmLabel(spec)}`
+      return true
+    }
+    if (digit === 0) {
+      const spec = this.store.createSimpleSpec(AlgorithmType.PRM)
+      this.store.toggleCompareAlgorithm(spec)
+      this.store.statusText = `算法: ${this.store.getAlgorithmLabel(spec)}`
+      return true
+    }
     return false
   }
 

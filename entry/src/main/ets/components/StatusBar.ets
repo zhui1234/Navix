@@ -38,6 +38,12 @@ export struct StatusBar {
     }
   }
 
+  @Monitor('store.canvasZoomPercent')
+  onStoreZoomChanged(): void {
+    this.zoomText = `${this.store.canvasZoomPercent}`
+    this.zoomValid = true
+  }
+
   scheduleApplyZoomPercent(): void {
     if (this.applyZoomTimerId >= 0) {
       clearTimeout(this.applyZoomTimerId)
@@ -119,12 +125,12 @@ export struct StatusBar {
           .caretColor(this.store.getColor('navix_accent_highlight'))
           .type(InputType.Number)
           .width(56)
-          .height(24)
+          .height(28)
           .backgroundColor(this.store.getColor('navix_bg_canvas'))
           .border({ width: 1, color: this.zoomValid ? this.store.getColor('navix_border_color') : this.store.getColor('navix_node_end') })
           .borderRadius(4)
           .textAlign(TextAlign.Center)
-          .padding({ left: 4, right: 4 })
+          .padding({ left: 4, right: 4, top: 0, bottom: 0 })
           .onChange((value: string) => {
             this.zoomText = value
             this.zoomValid = this.parseZoomPercent(this.zoomText) > 0
