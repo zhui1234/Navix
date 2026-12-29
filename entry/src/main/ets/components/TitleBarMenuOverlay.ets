@@ -101,13 +101,16 @@ export struct TitleBarMenuOverlay {
       const documentSaveOptions = new picker.DocumentSaveOptions()
       documentSaveOptions.newFileNames = ['navix_map.json']
       const documentPicker = new picker.DocumentViewPicker()
-      documentPicker.save(documentSaveOptions).then((result: string[]) => {
+      documentPicker.save(documentSaveOptions).then(async (result: string[]): Promise<void> => {
         if (result && result.length > 0) {
           const uri = result[0]
           try {
-            const file = fileIo.openSync(uri, fileIo.OpenMode.CREATE | fileIo.OpenMode.WRITE_ONLY)
-            fileIo.writeSync(file.fd, jsonStr)
-            fileIo.closeSync(file)
+            const file: fileIo.File = await fileIo.open(uri, fileIo.OpenMode.CREATE | fileIo.OpenMode.WRITE_ONLY)
+            try {
+              await fileIo.write(file.fd, jsonStr)
+            } finally {
+              await fileIo.close(file)
+            }
             this.store.statusText = '地图已导出'
           } catch (err) {
             const e = err as BusinessError
